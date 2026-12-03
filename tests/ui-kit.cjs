@@ -406,6 +406,14 @@ const server=http.createServer((req,res)=>{
  assert.equal(await page.locator('#lm-schedule [data-op="reschedule"]').count(),2);
  await nav('programs').click();await page.evaluate(()=>document.querySelector('light-manager-card').refresh());
  assert.equal(await page.evaluate(()=>host.calls.filter(c=>c.type==='light_manager/get').at(-1).include_alarms),false);
+ await page.evaluate(()=>{const card=document.querySelector('light-manager-card');host.catalog.push({entity:'switch.plug',name:'Plug',state:'off',attributes:{}});card._hass.states['switch.plug']={state:'off',attributes:{friendly_name:'Plug'}};});
+ await nav('settings').click();await page.locator('[data-op="select-lamps"]').click();
+ assert.equal(await page.locator('input[value="switch.plug"]').count(),1);
+ await page.keyboard.press('Escape');
+ await page.evaluate(()=>{const c=document.querySelector('light-manager-card');c.config.lamps.push({id:'plug',entity:'switch.plug',name:'Plug',rooms:[],zones:[],fallback:'off',members:[]});c.open('programs','Evening');c.editor.value.targets=['plug'];c.editor.value.actions.forEach(a=>{a.targets=['plug'];a.mode='on';});c.editor.collapsed.clear();c.render();});
+ assert.equal(await page.locator('#lm-brightness-0').count(),0);
+ assert.equal(await page.locator('[data-colormode]').count(),0);
+ await page.keyboard.press('Escape');
  await nav('help').click();
  assert.ok((await page.locator('.howto').innerText()).includes('HA UI Kit 1.7.0'));
  assert.deepEqual(errors,[]);

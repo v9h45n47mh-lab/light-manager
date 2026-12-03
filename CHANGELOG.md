@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.7.0
+
+- Allow switch entities to be selected and managed as lamps, with HA area assignment and shared program targets.
+- Route on/off calls to the correct domain without light-only service parameters. Switch-only actions hide brightness and color; mixed programs retain light settings for light entities.
+
 ## 1.6.1
 
 - Do not retry or catch up a failed switching command when a light reconnects. Persist per-light failed-command markers across restarts without marking a failed call successful.

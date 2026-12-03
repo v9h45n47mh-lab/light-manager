@@ -34,3 +34,5 @@ Vor jedem Release den Hilfe-Tab (?) auf Deutsch und Englisch mit dem aktuellen F
 1.3.4: Anzeigename des Wecker-Tagestyps für Sonnenaufgang und Weckzeit, Rückfall bei fehlendem/leeren Anzeigenamen und Live-Änderungen. Anzeige bleibt rein lesend; Namen des Weckers, Zeiten, Geräte und Berechtigungen unverändert.
 
 1.6.1: 152 Python-Tests bestanden. Fehlgeschlagene Befehle werden pro Lampe und Befehl dauerhaft gegen Wiederholung gesperrt. Wiederverbinden, Neustart, nächste reguläre Schaltung und Szenen geprüft; keine falsche Erfolgsquittierung.
+
+1.7.0: Switch-Auswahl, Ein/Aus über switch-Domain ohne Lichtparameter und gemischte Programme mit unveränderter Lampenhelligkeit. 154 Python-Tests; Browser prüft Switch-Auswahl und ausgeblendete Farb-/Helligkeitsfelder.

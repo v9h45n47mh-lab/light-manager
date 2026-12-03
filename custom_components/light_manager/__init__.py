@@ -32,7 +32,7 @@ from .engine import Engine, validate, restrict_scene_config, scene_matches
 from .alarm_schedule import async_alarm_schedule
 
 DOMAIN = 'light_manager'
-VERSION = '1.6.1'
+VERSION = '1.7.0'
 SIGNAL = DOMAIN + '_update'
 _LOGGER = logging.getLogger(__name__)
 
@@ -153,7 +153,7 @@ class Manager:
         devices = dr.async_get(self.hass)
         mapping = {}
         for entry in getattr(er.async_get(self.hass), 'entities', {}).values():
-            if not entry.entity_id.startswith('light.'):
+            if not entry.entity_id.startswith(('light.', 'switch.')):
                 continue
             device = devices.async_get(entry.device_id) if entry.device_id else None
             area = entry.area_id or (device.area_id if device else None)
@@ -249,8 +249,8 @@ class Manager:
         registry = er.async_get(self.hass)
         for entity, value in self.states().items():
             domain = entity.split('.')[0]; attrs = value['attributes']
-            if domain not in ('light', 'binary_sensor', 'sensor', 'scene'): continue
-            if domain == 'light' and self.hass.states.get(entity) is None: continue
+            if domain not in ('light', 'switch', 'binary_sensor', 'sensor', 'scene'): continue
+            if domain in ('light', 'switch') and self.hass.states.get(entity) is None: continue
             if domain == 'scene' and getattr(registry.async_get(entity), 'platform', None) != 'hue': continue
             if domain == 'binary_sensor' and attrs.get('device_class') not in ('motion', 'occupancy', 'presence', 'opening', 'door', 'window', 'garage_door', None): continue
             entries.append({'entity': entity, 'name': attrs.get('friendly_name', entity), 'state': value['state'], 'attributes': attrs})
@@ -388,8 +388,9 @@ class Manager:
             if states.get(e, {}).get('state') in (None, 'unknown', 'unavailable'):
                 raise ValueError(f'{e}: Lampe nicht verfügbar.')
         e = targets[0]; a = command['action']
-        data = {'entity_id': e, **self.service_data(a, states[e])}
-        await self.hass.services.async_call('light', 'turn_off' if a['mode'] == 'off' else 'turn_on', data, blocking=True)
+        domain = e.split('.', 1)[0]
+        data = {'entity_id': e, **({} if domain == 'switch' else self.service_data(a, states[e]))}
+        await self.hass.services.async_call(domain, 'turn_off' if a['mode'] == 'off' else 'turn_on', data, blocking=True)
 
     async def evaluate(self):
         self.engine.config['vacation']=self.vacation_snapshot()['enabled']

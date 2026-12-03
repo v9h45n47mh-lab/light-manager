@@ -70,6 +70,26 @@ class AdapterTests(IsolatedAsyncioTestCase):
         self.m=adapter.Manager(self.hass);self.hass.data[adapter.DOMAIN]=self.m
         self.now=at('2026-11-01T17:30:00');self.patch=patch.object(adapter,'utcnow',lambda:self.now);self.patch.start();self.addCleanup(self.patch.stop)
 
+    async def test_switch_on_off_uses_switch_services_without_light_parameters(self):
+        self.s['switch.plug']=state('off')
+        c=fixture(program('p','time',[action(time='18:00')]))
+        c['lamps'][0]['entity']='switch.plug'
+        self.assertIn('switch.plug',{item['entity'] for item in self.m.catalog()})
+        await self.m.save(c,0)
+        self.assertEqual(self.hass.services.async_call.call_args.args,('switch','turn_on',{'entity_id':'switch.plug'}))
+        off={**c['programs'][0]['actions'][0],'mode':'off'}
+        await self.m.execute({'entities':['switch.plug'],'action':off},self.m.states())
+        self.assertEqual(self.hass.services.async_call.call_args.args,('switch','turn_off',{'entity_id':'switch.plug'}))
+
+    async def test_mixed_lights_and_switches_keep_light_brightness(self):
+        self.s['switch.plug']=state('off')
+        c=fixture(program('p','time',[action(time='18:00',targets=['l','plug'])]))
+        c['lamps'].append(lamp('plug','switch.plug'))
+        await self.m.save(c,0)
+        calls=[call.args for call in self.hass.services.async_call.call_args_list]
+        self.assertIn(('switch','turn_on',{'entity_id':'switch.plug'}),calls)
+        self.assertTrue(any(x[0]=='light' and x[2].get('brightness_pct')==80 for x in calls))
+
     async def test_reschedule_rejects_past_without_persist_or_service_and_keeps_permissions(self):
         c=fixture(program('p','time',[action(time='20:00')]))
         self.m.engine.replace(c)
@@ -135,7 +155,7 @@ class AdapterTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.m.engine.config,c)
 
     async def test_invalid_target_domain_and_non_hue_scene_never_saved(self):
-        c=fixture();c['lamps'][0]['entity']='switch.flur'
+        c=fixture();c['lamps'][0]['entity']='cover.flur'
         with self.assertRaises(ValueError):await self.m.save(c,0)
         c=fixture();c['scenes']=[{'id':'s','name':'s','entity':'scene.fremd','targets':['l'],'scope_confirmed':True}]
         with self.assertRaises(ValueError):await self.m.save(c,0)

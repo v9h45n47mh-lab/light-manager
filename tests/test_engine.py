@@ -178,7 +178,7 @@ class EngineTests(unittest.TestCase):
         self.assertFalse(e.plan(self.t,self.s))
 
     def test_invalid_backups_and_non_lights_rejected(self):
-        mutations=[lambda c:c['lamps'][0].update(entity='switch.flur'),
+        mutations=[lambda c:c['lamps'][0].update(entity='cover.flur'),
                    lambda c:c['programs'][0]['actions'][0].update(brightness=float('nan')),
                    lambda c:c['programs'][0].update(days=[]),
                    lambda c:c['programs'][0]['actions'][0].update(targets=['missing'])]

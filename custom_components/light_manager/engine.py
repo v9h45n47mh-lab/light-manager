@@ -168,7 +168,7 @@ def validate(raw):
                 s[key] = list(dict.fromkeys(v.strip() for v in values))
             require(not set(s['open_states']) & set(s['closed_states']), 'Offen- und Geschlossen-Zustände dürfen sich nicht überschneiden.')
     for l in c['lamps']:
-        entity(l.get('entity'), 'light')
+        entity(l.get('entity'), '(?:light|switch)')
         require(l['entity'] not in seen_entities, 'Diese Lampe wurde bereits aufgenommen.')
         seen_entities.add(l['entity'])
         for kind in ('rooms', 'zones'):
@@ -177,7 +177,7 @@ def validate(raw):
         require(type(l.get('is_group', False)) is bool, 'Ungültige Gruppenkennzeichnung.')
         require(isinstance(l.get('members', []), list), 'Ungültige Gruppenmitglieder.')
         for e in l.get('members', []):
-            entity(e, 'light')
+            entity(e, '(?:light|switch)')
             require(e != l['entity'], 'Eine Lichtgruppe darf sich nicht selbst enthalten.')
     action_ids = set()
     for p in c['programs']:
@@ -447,7 +447,7 @@ class Engine:
             attrs = states.get(e, {}).get('attributes', {})
             native = attrs.get('entity_id', [])
             if isinstance(native, str): native = [native]
-            native = [v for v in native if isinstance(v, str) and v.startswith('light.')]
+            native = [v for v in native if isinstance(v, str) and v.startswith(('light.', 'switch.'))]
             members = native or l.get('members')
             require(not (l.get('is_group') or attrs.get('is_hue_group')) or bool(members),
                     f'{l.get("name", e)}: bitte vollständige Gruppenmitglieder hinterlegen.')
