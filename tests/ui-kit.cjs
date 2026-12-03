@@ -42,6 +42,8 @@ const server=http.createServer((req,res)=>{
    return {version,schema:4,revision:host.revision,config:structuredClone(host.config),catalog,status:{'light.flur':{kind:'time',mode:'on',program:'Evening'}},rules:[],warnings:[],history:[],alarm_schedule:host.alarmSchedule,daily_history:[{time:'2026-11-10T08:00:00Z',entities:['light.flur'],action:{mode:'off'},error:false}],planned:(host.planned||[]).map(row=>{const action=host.config.programs.find(p=>p.id===row.program)?.actions.find(a=>a.id===row.action),time=action?.reschedules?.[row.date];return {...row,skipped:row.date?(action?.skips||[]).includes(row.date):row.skipped,...(time?{due:row.date+'T'+time+':00+01:00'}:{})};}),areas:[],lamp_areas:{},sun:{sunrise:'2026-11-10T06:30:00Z',sunset:'2026-11-10T16:00:00Z'},today:host.today||'2026-11-10',timezone:'Europe/Berlin'};
   }};
  },{fixture,version});
+ // Tests drive refresh explicitly; background polling must not replace file inputs mid-read.
+ await page.evaluate(()=>clearInterval(document.querySelector('light-manager-card').timer));
  await page.locator('[data-op="add"]').waitFor();
  assert.equal(await page.locator('[data-op="add"][data-section="programs"] svg').count(),0);
  assert.equal(await page.locator('[data-op="add"][data-section="programs"]').innerText(),'+ Programm');
