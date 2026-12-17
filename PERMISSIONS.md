@@ -7,3 +7,8 @@ Berechtigungen werden jetzt in **Family Access → Anwendung → Rolle** verwalt
 Zum Entziehen eines Rechts alle zugewiesenen Rollen einschließlich übernommener Rollen prüfen. Neue Benutzer erhalten nach der Übernahme keine automatischen Anwendungsrechte. Echte HA-Administratoren behalten Vollzugriff zur Wiederherstellung. Geräte-, Eigentümer- und externe Kontoberechtigungen gelten zusätzlich; eine Rolle erzeugt keine HA-Administratorrechte.
 
 **Aktualisierung:** zuerst Family Access Manager 1.1.0 oder neuer, danach die beteiligten Anwendungen aktualisieren und Home Assistant neu starten. Solange Family Access nicht eingerichtet ist, bleibt die bisherige Rechtevergabe erhalten. Ist Family Access eingerichtet, aber nicht verfügbar oder zu alt, werden Anwendungsaktionen für normale Benutzer abgelehnt. Lokale Benutzer-/Personen-, Geräte- und Musikkontozuordnungen bleiben für Identität und Eigentum erhalten; Rechte werden zentral vergeben.
+
+
+## Native Timer-Entitäten (ab 1.8.1)
+
+Start und Stopp über native Buttons oder Aktionen prüfen bei Benutzeraufrufen die Light-Manager-Verwaltungsrechte und die tatsächlichen HA-Bedienrechte der Zielgeräte (beim Start einschließlich der Szene). HA-Entitätsleserechte regeln die Sichtbarkeit der nativen Status- und Restlaufzeit-Sensoren. Vertrauenswürdige interne HA-Automationen ohne Benutzerkontext dürfen die gespeicherten Timer ausführen, wie die reguläre Zeitplanung. Ein fehlender oder unbekannter Benutzerkontext wird nicht als Administrator ausgegeben.

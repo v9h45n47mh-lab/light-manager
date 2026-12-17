@@ -7,3 +7,23 @@ set_vacation:
       required: true
       selector:
         boolean:
+start_timer:
+  name: Timer starten
+  description: Startet einen gespeicherten Timer und schaltet die ausgewählten Lampen sofort ein.
+  fields:
+    program_id:
+      name: Timer-ID
+      description: Attribut program_id der automatisch erzeugten Timer-Entitäten.
+      required: true
+      selector:
+        text:
+stop_timer:
+  name: Timer stoppen
+  description: Beendet einen laufenden Timer und schaltet seine Lampen aus.
+  fields:
+    program_id:
+      name: Timer-ID
+      description: Attribut program_id der automatisch erzeugten Timer-Entitäten.
+      required: true
+      selector:
+        text:

@@ -1,3 +1,11 @@
+## 1.8.1
+
+- Automatically expose a native Start button, Stop button, Active binary sensor and Remaining time sensor for every saved countdown timer.
+- Start and stop the same centrally configured timer from other Home Assistant dashboards, scripts and automations using `button.press` or the new `light_manager.start_timer` and `light_manager.stop_timer` actions.
+- Preserve entity IDs on timer renames; add and remove timer entities as programs change.
+- Enforce existing management and native target permissions for user calls; support trusted internal Home Assistant automations.
+- Keep HA UI Kit 1.18.2 and update the German and English help.
+
 ## 1.8.0
 
 - Add reusable countdown timer programs and a dedicated Timer navigation icon from HA UI Kit 1.18.2.

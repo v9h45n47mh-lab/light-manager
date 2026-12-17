@@ -445,8 +445,16 @@ const server=http.createServer((req,res)=>{
  await page.evaluate(async()=>{host.permissions={view:true,manage:false};await document.querySelector('light-manager-card').refresh();});
  assert.equal(await page.locator('[data-op="timer-start"]').isDisabled(),true);
  await page.evaluate(async()=>{host.permissions={view:true,manage:true};await document.querySelector('light-manager-card').refresh();});
- await nav('help').click();
- assert.ok((await page.locator('.howto').innerText()).includes('HA UI Kit 1.18.2'));
+ for(const language of ['de','en']){
+   await nav('settings').click();
+   await page.locator('[data-action="lm-language"][data-language="'+language+'"]').click();
+   await nav('help').click();
+   const help=await page.locator('.howto').innerText();
+   assert.ok(help.includes('HA UI Kit 1.18.2'));
+   for(const expected of ['button.press','light_manager.start_timer','light_manager.stop_timer','program_id',language==='de'?'Restlaufzeit':'Remaining time']){
+     assert.ok(help.includes(expected),'Missing '+language+' timer help: '+expected);
+   }
+ }
  assert.deepEqual(errors,[]);
  console.log('UI Kit migration passed: desktop/mobile, DE/EN, themes, settings folds, names, group counts and folds, program editing, native dialog and Escape.');
  await browser.close();server.close();

@@ -17,6 +17,7 @@ from homeassistant.components import frontend, websocket_api
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, Platform
 from homeassistant.core import callback
+from homeassistant.exceptions import ServiceValidationError
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers import area_registry as ar, device_registry as dr
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -32,7 +33,8 @@ from .engine import Engine, validate, restrict_scene_config, scene_matches
 from .alarm_schedule import async_alarm_schedule
 
 DOMAIN = 'light_manager'
-VERSION = '1.8.0'
+VERSION = '1.8.1'
+PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
 SIGNAL = DOMAIN + '_update'
 _LOGGER = logging.getLogger(__name__)
 
@@ -53,6 +55,17 @@ async def async_setup(hass, config):
         await vacation_client.set_via_service(hass, call)
     hass.services.async_register(DOMAIN, 'set_vacation', vacation,
                                  vol.Schema({vol.Required('enabled'): bool}))
+    # Native HA actions and entity buttons share the same authorization/dispatch path.
+    def timer_service(operation):
+        async def handler(call):
+            manager = hass.data.get(DOMAIN)
+            if manager is None:
+                raise ServiceValidationError('Light Manager nicht verfügbar.')
+            await manager.timer_from_context(call.data['program_id'], operation, call.context)
+        return handler
+    for operation in ('start', 'stop'):
+        hass.services.async_register(DOMAIN, operation + '_timer', timer_service(operation),
+                                     vol.Schema({vol.Required('program_id'): str}))
     return True
 
 
@@ -63,7 +76,7 @@ async def async_setup_entry(hass, entry):
     hass.data[DOMAIN] = m
     entry.runtime_data = m
     await vacation_client.register(hass, DOMAIN, m.legacy_vacation, lambda:hass.async_create_task(m.pulse()), entry=entry)
-    await hass.config_entries.async_forward_entry_setups(entry, [Platform.SENSOR])
+    await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
     m.unsubs.append(async_track_time_interval(hass, m.pulse, timedelta(seconds=5)))
     @callback
     def changed(event):
@@ -82,11 +95,16 @@ async def async_setup_entry(hass, entry):
 
 async def async_unload_entry(hass, entry):
     m = entry.runtime_data
-    if not await hass.config_entries.async_unload_platforms(entry, [Platform.SENSOR]): return False
-    m.stopped = True
-    for unsub in m.unsubs: unsub()
-    if m.state_unsub: m.state_unsub()
     async with m.lock:
+        m.stopped = True
+    if not await hass.config_entries.async_unload_platforms(entry, PLATFORMS):
+        async with m.lock:
+            m.stopped = False
+        return False
+    async with m.lock:
+        for unsub in m.unsubs: unsub()
+        if m.state_unsub: m.state_unsub()
+        m.timer_entity_syncs.clear()
         await m.persist()
     hass.data.pop(DOMAIN, None)
     return True
@@ -101,6 +119,7 @@ class Manager:
         self.history = []; self.errors = {}
         self.state_unsub = None; self.state_callback = None; self.watched = set()
         self.queued = False; self.stopped = False; self._saved = None
+        self.timer_entity_syncs = []
 
     async def load(self):
         data = await self.store.async_load()
@@ -341,6 +360,8 @@ class Manager:
 
     async def save(self, config, revision):
         async with self.lock:
+            if self.stopped:
+                raise ValueError('Light Manager nicht verfügbar.')
             if revision != self.revision:
                 raise ValueError('Die Konfiguration wurde zwischenzeitlich geändert. Bitte neu laden; deine Eingaben bleiben erhalten.')
             checked = validate(self.drop_removed_targets_from_finished_once(config))
@@ -360,6 +381,12 @@ class Manager:
                 self.engine, self.revision = previous, previous_revision
                 raise
             self.update_watched()
+            # Native entity discovery must follow the committed configuration, never a draft.
+            for sync in self.timer_entity_syncs:
+                try:
+                    await sync()
+                except Exception:
+                    _LOGGER.exception('Light Manager: Timer-Entitäten konnten nicht aktualisiert werden')
             await self.evaluate()
 
     def service_data(self, a, state):
@@ -415,16 +442,39 @@ class Manager:
                 self.log(f'{", ".join(cmd["entities"])} → {cmd["action"]["mode"]}', command=cmd)
         await self.persist()
 
-    async def timer(self, ident, operation, user):
+    async def timer_from_context(self, ident, operation, context):
+        """Resolve the actual HA caller; only internal calls without a user are trusted."""
+        try:
+            if context is None:
+                raise PermissionError('Kein gültiger Home-Assistant-Aufruf.')
+            if context.user_id is None:
+                # HA's internal scheduled automations run the configured program just
+                # like the integration's own schedules. Do not impersonate an admin.
+                await self.timer(ident, operation, None, trusted_automation=True)
+            else:
+                user = await self.hass.auth.async_get_user(context.user_id)
+                if user is None:
+                    raise PermissionError('Home-Assistant-Benutzer nicht verfügbar.')
+                require(self.hass, user, DOMAIN, 'manage', user.is_admin)
+                await self.timer(ident, operation, user)
+        except (ValueError, PermissionError) as err:
+            raise ServiceValidationError(str(err)) from err
+
+    async def timer(self, ident, operation, user, *, trusted_automation=False):
         async with self.lock:
             if self.stopped:
                 raise ValueError('Light Manager nicht verfügbar.')
+            if operation not in ('start', 'stop'):
+                raise ValueError('Ungültige Timeraktion.')
+            if user is None and not trusted_automation:
+                raise PermissionError('Kein gültiger Home-Assistant-Aufruf.')
             running = self.engine.rt.setdefault('timers', {})
             if operation == 'stop':
                 slot = running.get(ident)
                 if slot is None:
                     raise ValueError('Timer läuft nicht.')
-                self.check_timer_permissions(user, slot['permission_entities'])
+                if not trusted_automation:
+                    self.check_timer_permissions(user, slot['permission_entities'])
                 await self.finish_timer(ident)
             else:
                 p = next((p for p in self.engine.config['programs'] if p['id'] == ident and p['kind'] == 'timer'), None)
@@ -446,7 +496,8 @@ class Manager:
                 if a['mode'] == 'scene' and a['scene'] not in {x['entity'] for x in self.catalog()}:
                     raise ValueError('Hue-Szene nicht verfügbar.')
                 permission_entities = set(lamps) | entities
-                self.check_timer_permissions(user, permission_entities | ({a['scene']} if a['mode'] == 'scene' else set()))
+                if not trusted_automation:
+                    self.check_timer_permissions(user, permission_entities | ({a['scene']} if a['mode'] == 'scene' else set()))
                 slot = {'ends_at': (utcnow() + timedelta(minutes=p['duration_minutes'])).isoformat(),
                         'entities': sorted(entities), 'permission_entities': sorted(permission_entities)}
                 # Persist the fixed scope and deadline before issuing any start command.

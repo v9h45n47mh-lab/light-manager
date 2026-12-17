@@ -1,4 +1,4 @@
-# Light Manager 1.3.4 – Installation
+# Light Manager 1.8.1 – Installation
 
 ## HACS
 
@@ -11,15 +11,19 @@ Bei einem Wechsel von der manuellen Installation die bestehende Integration eing
 
 ## Update einer vorhandenen Installation
 
-ZIP nach `/config/Light-Manager-1.3.4-GitHub.zip` hochladen, danach im Terminal:
+ZIP nach `/config/Light-Manager-1.8.1-GitHub.zip` hochladen, danach im Terminal:
 
 ```bash
-unzip -o /config/Light-Manager-1.3.4-GitHub.zip 'custom_components/light_manager/*' -d /config && ha core restart
+unzip -o /config/Light-Manager-1.8.1-GitHub.zip 'custom_components/light_manager/*' -d /config && ha core restart
 ```
 
-Die Integration nicht löschen und nicht erneut hinzufügen. Browser oder HA-App vollständig neu laden. Unter Einstellungen bzw. Hilfe müssen Oberfläche und Integration beide **1.3.4** melden. Entferne einen eventuell manuell angelegten Light-Manager-Eintrag aus den Dashboard-Ressourcen. Die Integration registriert die Karte automatisch.
+Die Integration nicht löschen und nicht erneut hinzufügen. Browser oder HA-App vollständig neu laden. Unter Einstellungen bzw. Hilfe müssen Oberfläche und Integration beide **1.8.1** melden. Entferne einen eventuell manuell angelegten Light-Manager-Eintrag aus den Dashboard-Ressourcen. Die Integration registriert die Karte automatisch.
 
 Lampen, Anzeigenamen, Zuordnungen und weiterhin unterstützte Programme werden übernommen. Frühere eigene Gruppen werden in ihre ausgewählten Lampen aufgelöst. Entfernte Aktionsarten entfallen; Programme ohne verbleibende Aktionen bleiben deaktiviert erhalten. Bei der Umstellung von Schema 1/2/3 auf Schema 4 wird die bisherige Konfiguration automatisch unter `/config/.storage/light_manager_pre_030` gesichert. Die bisherige Konfiguration wird nicht durch eine leere Standardkonfiguration ersetzt. Eine Rückkehr zu einer älteren Version benötigt die ursprüngliche Konfiguration. Bereits verwendete Sensoren werden in die zentrale Auswahl übernommen. Bestehende Sensoraktionen behalten zunächst das bisherige Abschlussverhalten über die Lampeneinstellung. Alte Reihenfolgenzahlen entfallen; bei gleicher Zeit bzw. Sensorpriorität gilt die gespeicherte Listenposition.
+
+### Timer auf anderen Dashboards
+
+Nach dem Update und HA-Neustart findest du unter Einstellungen → Geräte & Dienste → Light Manager → Entitäten pro Timer automatisch Starten, Stoppen, Aktiv und Restlaufzeit. Füge diese über die normale Entitäts- oder Button-Karte einem Dashboard hinzu. Für Automationen kannst du `button.press` oder die Aktionen `light_manager.start_timer` und `light_manager.stop_timer` mit `program_id` verwenden. Die ID steht in den Entitätsattributen; eine separate Timer-Konfiguration ist nicht nötig.
 
 ### Änderungen nach dem Update
 

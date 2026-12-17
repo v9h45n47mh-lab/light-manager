@@ -1,5 +1,9 @@
 # Light Manager
 
+## Neu in 1.8.1
+
+Jeder Timer stellt automatisch native Home-Assistant-Entitäten für Start, Stopp, Aktiv und Restlaufzeit (Sekunden) bereit. Damit lassen sich Timer auf beliebigen Dashboards und in Automationen verwenden. Einstellungen und Ablauf bleiben zentral im Light Manager.
+
 ## Neu in 1.8.0
 
 Timer mit sofortigem Einschalten und automatischem Ausschalten nach der eingestellten Dauer. Eigener Timer-Tab, Stopp vor Ablauf, Neustart-sichere Laufzeit, HA UI Kit 1.18.2.
@@ -96,5 +100,8 @@ Fehlgeschlagene Schaltungen werden pro Lampe und Termin nur einmal versucht. Bei
 Auch `switch.*` kann als Lampe ausgewählt werden. Ein/Aus wird über die Switch-Domain geschaltet; Helligkeit und Farbe bleiben ausschließlich Lichtfunktionen. HA-Bereiche, Programme und Rückfallverhalten gelten auch für Switches.
 
 ### Timer
+
+**Auf anderen Dashboards:** Unter Einstellungen → Geräte & Dienste → Light Manager → Entitäten die automatisch angelegten Start-/Stopp-Buttons und Aktiv-/Restlaufzeit-Sensoren auswählen. Restlaufzeit wird etwa alle fünf Sekunden aktualisiert. Aktionen über `button.press` oder `light_manager.start_timer` / `light_manager.stop_timer` mit dem Attribut `program_id` aufrufen. Benutzer benötigen weiterhin Verwaltungs- und HA-Bedienrechte; vertrauenswürdige interne Automationen ohne Benutzerkontext sind möglich. Entitäts-IDs bleiben beim Umbenennen erhalten, neue Timer erhalten eigene Entitäten und gelöschte Timer werden entfernt.
+
 
 Unter Programme → + Programm → Timer Lampen/Bereiche, Einschaltwerte und Dauer (1–1440 Minuten) wählen. Im Timer-Tab mit Start sofort einschalten, nach Ablauf automatisch ausschalten. Stopp beendet vorzeitig. Der Countdown läuft in HA unabhängig vom Dashboard. Reguläre Zeit- und Sensorprogramme bleiben unabhängig; überlappende Timer für dieselben Geräte werden abgewiesen.

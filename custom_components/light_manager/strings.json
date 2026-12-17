@@ -10,5 +10,27 @@
     "abort": {
       "already_configured": "Light Manager is already configured."
     }
+  },
+  "services": {
+    "start_timer": {
+      "name": "Start timer",
+      "description": "Start a saved timer and switch on its selected lights immediately.",
+      "fields": {
+        "program_id": {
+          "name": "Timer ID",
+          "description": "The program_id attribute of the automatically created timer entities."
+        }
+      }
+    },
+    "stop_timer": {
+      "name": "Stop timer",
+      "description": "End a running timer and switch off its lights.",
+      "fields": {
+        "program_id": {
+          "name": "Timer ID",
+          "description": "The program_id attribute of the automatically created timer entities."
+        }
+      }
+    }
   }
 }

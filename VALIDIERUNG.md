@@ -38,3 +38,6 @@ Vor jedem Release den Hilfe-Tab (?) auf Deutsch und Englisch mit dem aktuellen F
 1.7.0: Switch-Auswahl, Ein/Aus über switch-Domain ohne Lichtparameter und gemischte Programme mit unveränderter Lampenhelligkeit. 154 Python-Tests; Browser prüft Switch-Auswahl und ausgeblendete Farb-/Helligkeitsfelder.
 
 1.8.0: 160 Python-Tests einschließlich Timer-Konfiguration, Ein/Aus, Neustart, Überschneidung, Switch und Hue-Szene sowie Berechtigungsprüfung und fehlgeschlagener Abschaltung. Browser-Regressionsprüfungen für Timer bei 1100, 390 und 320 px in Hell/Dunkel.
+
+
+1.8.1: Native Timer-Aktionen und Entitäten mit simuliertem HA-Adapter geprüft: Start/Stopp, Ablauf, Aktiv/Restlaufzeit, Berechtigungsentzug, interne Automationen, Umbenennen, Kopieren, Löschen und deaktivierte Entitäten. Keine Änderung des UI Kit 1.18.2; bestehende Browser-Regressionsprüfungen bleiben aktiv. Kein Live-Test mit der privaten Home-Assistant-Installation.
