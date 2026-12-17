@@ -1,5 +1,9 @@
 # Light Manager
 
+## Neu in 1.8.0
+
+Timer mit sofortigem Einschalten und automatischem Ausschalten nach der eingestellten Dauer. Eigener Timer-Tab, Stopp vor Ablauf, Neustart-sichere Laufzeit, HA UI Kit 1.18.2.
+
 ## Neu in 1.6.0
 
 Manuell sortierbare Einträge werden am gemeinsamen Sortiergriff gedrückt gehalten und an die gewünschte Position gezogen. Die bisherigen Auf-/Ab-Pfeile entfallen. Maus, Touch und Tastatur am Griff werden unterstützt; Escape bricht den Vorgang ab. HA UI Kit 1.7.0 liefert Griff, Rückmeldung und Interaktion gemeinsam. Bestehende Rechte und gespeicherte Daten bleiben erhalten.
@@ -58,9 +62,9 @@ Dieses Paket ist für `v9h45n47mh-lab/light-manager` vorbereitet. Bei einem ande
 
 ## Gemeinsame Oberfläche
 
-Diese Version liefert HA UI Kit 1.7.0 lokal mit. Navigation, Symbole, Farben, Schriften, Einstellungsbereiche, Bedienelemente und native Dialoge verwenden den gemeinsamen Baukasten. Weitere Installationen oder externe Laufzeitverbindungen sind dafür nicht erforderlich.
+Diese Version liefert HA UI Kit 1.18.2 lokal mit. Navigation, Symbole, Farben, Schriften, Einstellungsbereiche, Bedienelemente und native Dialoge verwenden den gemeinsamen Baukasten. Weitere Installationen oder externe Laufzeitverbindungen sind dafür nicht erforderlich.
 
-Programmgruppen, Programmzeilen und aufgeklappte Aktionen werden direkt vom HA UI Kit 1.7.0 erzeugt. Ihre Schrift, Abstände, Einrückungen und Bedienelemente werden ohne lokale CSS-Überschreibungen übernommen.
+Programmgruppen, Programmzeilen und aufgeklappte Aktionen werden direkt vom HA UI Kit 1.18.2 erzeugt. Ihre Schrift, Abstände, Einrückungen und Bedienelemente werden ohne lokale CSS-Überschreibungen übernommen.
 
 Ab 1.2.8 stammen auch Geräteauswahl, Wochentage, Saison, Zeitfenster, Farbregler, Aktionseditoren, Messwerte, Verlauf und Tagesansichten aus dem Baukasten. Die Karte enthält keine lokalen CSS-Regeln.
 
@@ -70,7 +74,7 @@ Die Zeitübersicht zeigt Schaltbefehle in einem rollenden 24-Stunden-Fenster, mi
 
 Im Zeitprogramm überspringt der reine **Skip**-Icon-Button aus dem UI Kit (ohne sichtbaren Text) einen einzelnen Termin. Der benachbarte Uhr-Pfeil-Button verschiebt ihn einmalig innerhalb desselben Tages auf eine zukünftige Uhrzeit. Die reguläre Uhrzeit sowie andere Tage bleiben unverändert; Änderungen werden nach einem Neustart beibehalten. Wecker-Termine werden weiterhin ausschließlich im Wecker bearbeitet.
 
-Skip und Verschieben verwenden die gemeinsame Inline-Aktionsgruppe aus HA UI Kit 1.7.0 und bleiben auch bei langen Namen und auf kleinen Mobilgeräten nebeneinander.
+Skip und Verschieben verwenden die gemeinsame Inline-Aktionsgruppe aus HA UI Kit 1.18.2 und bleiben auch bei langen Namen und auf kleinen Mobilgeräten nebeneinander.
 
 Ausgelassene Termine erscheinen hellgrau, ohne zusätzlichen Auslassen-Text. Das neue UI-Kit-Symbol mit Rückkehrpfeil und Uhr plant den Termin wieder ein.
 
@@ -90,3 +94,7 @@ Zum Entziehen eines Rechts alle zugewiesenen Rollen einschließlich übernommene
 Fehlgeschlagene Schaltungen werden pro Lampe und Termin nur einmal versucht. Beim Wiederverbinden und nach Neustarts wird der fehlgeschlagene Befehl nicht nachgeholt. Folgende reguläre Termine bleiben aktiv.
 
 Auch `switch.*` kann als Lampe ausgewählt werden. Ein/Aus wird über die Switch-Domain geschaltet; Helligkeit und Farbe bleiben ausschließlich Lichtfunktionen. HA-Bereiche, Programme und Rückfallverhalten gelten auch für Switches.
+
+### Timer
+
+Unter Programme → + Programm → Timer Lampen/Bereiche, Einschaltwerte und Dauer (1–1440 Minuten) wählen. Im Timer-Tab mit Start sofort einschalten, nach Ablauf automatisch ausschalten. Stopp beendet vorzeitig. Der Countdown läuft in HA unabhängig vom Dashboard. Reguläre Zeit- und Sensorprogramme bleiben unabhängig; überlappende Timer für dieselben Geräte werden abgewiesen.

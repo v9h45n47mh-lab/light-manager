@@ -9,7 +9,7 @@ import re
 from zoneinfo import ZoneInfo
 
 PRIORITY = {'contact': 4, 'motion': 3, 'lux': 2, 'time': 1}
-KINDS = {'time', 'contact', 'motion', 'lux'}
+KINDS = {'time', 'contact', 'motion', 'lux', 'timer'}
 EMPTY = {'schema': 4, 'vacation': False, 'lamps': [], 'rooms': [], 'zones': [], 'sensors': [], 'programs': []}
 INVALID = {'unknown', 'unavailable', None, ''}
 
@@ -106,6 +106,8 @@ def restrict_scene_config(raw):
                         set(lamp['rooms'] + lamp['zones']) & set(action['targets'])]
             if not any(t.startswith('area:') for t in action['targets']) and (not selected or not all(scene_matches(lamp['entity'], action.get('scene')) for lamp in selected)):
                 action['enabled'] = False
+                if program['kind'] == 'timer':
+                    program['enabled'] = False
                 disabled += 1
     return c, removed, disabled
 
@@ -182,6 +184,17 @@ def validate(raw):
     action_ids = set()
     for p in c['programs']:
         require(p.get('kind') in KINDS, 'Unbekannte Programmart.')
+        if p['kind'] == 'timer':
+            require(type(p.get('duration_minutes')) is int and 1 <= p['duration_minutes'] <= 1440,
+                    'Timerdauer: 1 bis 1440 Minuten erforderlich.')
+            require(isinstance(p.get('actions'), list) and len(p['actions']) == 1,
+                    'Ein Timer benötigt genau eine Schaltaktion.')
+            require(isinstance(p.get('targets'), list) and bool(p['targets']), 'Bitte ausgewählte Lampen, Zimmer oder Zonen auswählen.')
+            require(not p.get('season_enabled') and not p.get('once_date') and not p.get('paused_on'),
+                    'Timer haben keine Saison, Einmaltermine oder Sensorpause.')
+            # Timer are manually started, independently of the calendar.
+            p.update(days=list(range(7)), start='00:00', end='00:00',
+                     season_enabled=False, season_from='', season_to='', pause_in_vacation=False)
         p.setdefault('season_enabled', False)
         for k in ('enabled', 'pause_in_vacation', 'season_enabled'):
             require(type(p.get(k)) is bool, f'{k}: Schalter erforderlich.')
@@ -221,6 +234,11 @@ def validate(raw):
                 a['name'] = a['name'].strip()
             require(type(a.get('enabled')) is bool, 'Aktion: Schalter erforderlich.')
             require(a.get('mode') in ('on', 'off', 'scene'), 'Ungültige Lichtaktion.')
+            if p['kind'] == 'timer':
+                require(a['mode'] in ('on', 'scene') and (a['enabled'] or not p['enabled']), 'Timer müssen eine aktive Einschaltaktion enthalten.')
+                require(not a.get('skips'), 'Timer können nicht ausgelassen werden.')
+                for key in ('sensors','lux_entity','lux_on','lux_off','lux_end','on_delay','delay','end_action'):
+                    a.pop(key, None)
             if 'targets' in p:
                 a['targets'] = list(p['targets'])
             require(isinstance(a.get('targets'), list) and bool(a['targets']) and all(isinstance(t, str) and (t in targets or t.startswith('area:') and len(t)>5) for t in a['targets']),
@@ -263,7 +281,7 @@ def validate(raw):
                 clock(a.get('time')); clock(a.get('earliest')); clock(a.get('latest'))
                 require(a['earliest'] <= a['latest'], 'Frühestens muss vor Spätestens liegen.')
                 number(a.get('offset', 0), -720, 720, 'Sonnenversatz')
-            else:
+            elif p['kind'] != 'timer':
                 a.setdefault('end_action', 'fallback')
                 require(a['end_action'] in ('restore', 'off', 'keep', 'fallback'), 'Ungültige Abschlussaktion.')
                 number(a.get('delay', 0), 0, 86400, 'Nachlauf / Freigabeverzögerung')
@@ -539,6 +557,8 @@ class Engine:
         candidates = []; active_sensors = set()
         self.rt['once_done'] = {k:v for k,v in self.rt['once_done'].items() if v['date'] == str(local.date())}
         for pi, p in enumerate(self.config['programs']):
+            if p['kind'] == 'timer':
+                continue
             base_enabled = (not p.get('once_date') or p['once_date'] == str(local.date())) and p['enabled'] and not (self.config['vacation'] and p['pause_in_vacation'])
             for ai, a in enumerate(p['actions']):
                 eligible = base_enabled and a['enabled']

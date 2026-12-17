@@ -198,3 +198,22 @@ class EngineTests(unittest.TestCase):
         self.assertTrue(e.rt['sensors']['a']['active'])
 
 if __name__ == '__main__': unittest.main()
+
+class TimerValidationTests(unittest.TestCase):
+    def test_timer_never_enters_automatic_programs(self):
+        c=fixture(program('timer','timer',[action('start')],targets=['l'],duration_minutes=10))
+        e=Engine(c)
+        now=at('2026-11-01T18:00:00')
+        self.assertEqual(e.plan(now,{'light.flur':state('off')}),[])
+        self.assertEqual(e.upcoming(now),[])
+        self.assertEqual(e.rules,[])
+
+    def test_timer_validates_single_on_action_and_duration(self):
+        for value in (0,-1,1441,1.5,True,None):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                Engine(fixture(program('timer','timer',[action()],targets=['l'],duration_minutes=value)))
+        for actions in ([],[action(mode='off')],[action('a'),action('b')]):
+            with self.subTest(actions=actions), self.assertRaises(ValueError):
+                Engine(fixture(program('timer','timer',actions,targets=['l'],duration_minutes=5)))
+        with self.assertRaises(ValueError):
+            Engine(fixture(program('timer','timer',[action()],targets=['l'],duration_minutes=5,season_enabled=True)))

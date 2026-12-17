@@ -38,8 +38,9 @@ const server=http.createServer((req,res)=>{
   const card=document.querySelector('light-manager-card');
   card.hass={user:{id:'test'},states:Object.fromEntries(catalog.map(x=>[x.entity,{state:x.state,attributes:{...x.attributes,friendly_name:x.name}}])),callWS:async msg=>{
    host.calls.push(msg);
+   if(msg.type==='light_manager/timer'){host.timers??={};if(msg.operation==='start')host.timers[msg.program]={ends_at:new Date(Date.now()+120000).toISOString()};else delete host.timers[msg.program];}
    if(msg.type==='light_manager/save'){if(host.failSave)throw Error('Save denied');await window.validateConfig(msg.config);host.config=structuredClone(msg.config);host.revision++;}
-   return {version,schema:4,revision:host.revision,config:structuredClone(host.config),catalog,status:{'light.flur':{kind:'time',mode:'on',program:'Evening'}},rules:[],warnings:[],history:[],alarm_schedule:host.alarmSchedule,daily_history:[{time:'2026-11-10T08:00:00Z',entities:['light.flur'],action:{mode:'off'},error:false}],planned:(host.planned||[]).map(row=>{const action=host.config.programs.find(p=>p.id===row.program)?.actions.find(a=>a.id===row.action),time=action?.reschedules?.[row.date];return {...row,skipped:row.date?(action?.skips||[]).includes(row.date):row.skipped,...(time?{due:row.date+'T'+time+':00+01:00'}:{})};}),areas:[],lamp_areas:{},sun:{sunrise:'2026-11-10T06:30:00Z',sunset:'2026-11-10T16:00:00Z'},today:host.today||'2026-11-10',timezone:'Europe/Berlin'};
+   return {version,schema:4,timers:host.timers||{},permissions:host.permissions,revision:host.revision,config:structuredClone(host.config),catalog,status:{'light.flur':{kind:'time',mode:'on',program:'Evening'}},rules:[],warnings:[],history:[],alarm_schedule:host.alarmSchedule,daily_history:[{time:'2026-11-10T08:00:00Z',entities:['light.flur'],action:{mode:'off'},error:false}],planned:(host.planned||[]).map(row=>{const action=host.config.programs.find(p=>p.id===row.program)?.actions.find(a=>a.id===row.action),time=action?.reschedules?.[row.date];return {...row,skipped:row.date?(action?.skips||[]).includes(row.date):row.skipped,...(time?{due:row.date+'T'+time+':00+01:00'}:{})};}),areas:[],lamp_areas:{},sun:{sunrise:'2026-11-10T06:30:00Z',sunset:'2026-11-10T16:00:00Z'},today:host.today||'2026-11-10',timezone:'Europe/Berlin'};
   }};
  },{fixture,version});
  // Tests drive refresh explicitly; background polling must not replace file inputs mid-read.
@@ -60,7 +61,7 @@ const server=http.createServer((req,res)=>{
   await page.evaluate(async({theme})=>{
    const dark=theme==='dark';
    for(const [name,value] of Object.entries({'--ha-card-background':dark?'#202020':'#ffffff','--primary-text-color':dark?'#eeeeee':'#212121','--secondary-text-color':dark?'#bbbbbb':'#727272','--divider-color':dark?'#555555':'#e0e0e0'}))document.documentElement.style.setProperty(name,value);
-   const kit=await import('/custom_components/light_manager/frontend/family-ui/1.7.0/family-ui.js');
+   const kit=await import('/custom_components/light_manager/frontend/family-ui/1.18.2/family-ui.js');
    const card=document.querySelector('light-manager-card');
    if(card.shadowRoot.querySelector('style').textContent!==kit.UI_CSS+'\n')throw Error('Local stylesheet override detected');
    document.querySelector('#kit-reference')?.remove();
@@ -240,7 +241,7 @@ const server=http.createServer((req,res)=>{
  assert.equal(await page.locator('#lm-once-date').isDisabled(),true);
  await page.keyboard.press('Escape');
  await nav('settings').click();assert.equal(await page.locator('[data-vacation]').count(),0);await page.locator('[data-action="lm-language"][data-language="en"]').click();
- assert.ok((await page.locator('.version-info').innerText()).includes('UI 1.7.0'));
+ assert.ok((await page.locator('.version-info').innerText()).includes('UI 1.18.2'));
  await section('sensors').click();
  await page.locator('[data-op="edit"][data-section="sensors"]').first().click();
  await page.locator('[data-path="name"]').fill('Door renamed');
@@ -270,7 +271,7 @@ const server=http.createServer((req,res)=>{
  assert.equal(await page.locator('[data-alarm-action] button,[data-alarm-action] input').count(),0);
  assert.equal(await page.locator('[data-alarm-action] [role=img] svg').first().getAttribute('data-icon'),'media-alarm');
  assert.equal(await page.locator('[data-alarm-action] [role=img]').first().innerText(),'');
- assert.equal(await page.locator('[data-alarm-action] [role=img] svg').first().evaluate(async e=>{const kit=await import('/custom_components/light_manager/frontend/family-ui/1.7.0/family-ui.js');const t=document.createElement('template');t.innerHTML=kit.icon('media-alarm');return e.isEqualNode(t.content.firstElementChild);}),true);
+ assert.equal(await page.locator('[data-alarm-action] [role=img] svg').first().evaluate(async e=>{const kit=await import('/custom_components/light_manager/frontend/family-ui/1.18.2/family-ui.js');const t=document.createElement('template');t.innerHTML=kit.icon('media-alarm');return e.isEqualNode(t.content.firstElementChild);}),true);
  assert.equal(await page.locator('[data-alarm-action] [role=img]').first().getAttribute('aria-label'),'Alarm');
  const titles=await page.locator('#lm-schedule .ride-info strong').allTextContents();
  assert.ok(titles[0].startsWith('Fri 06:10'));assert.ok(titles[1].startsWith('Fri 06:20'));assert.ok(titles[2].startsWith('Fri 06:30'));
@@ -416,8 +417,35 @@ const server=http.createServer((req,res)=>{
  assert.equal(await page.locator('#lm-brightness-0').count(),0);
  assert.equal(await page.locator('[data-colormode]').count(),0);
  await page.keyboard.press('Escape');
+ // Timer program uses one on action, the existing target selector, and no calendar fields.
+ await page.evaluate(()=>{const card=document.querySelector('light-manager-card');card.open('programs');});
+ await page.locator('[data-path="kind"]').selectOption('timer');
+ await page.locator('[data-path="name"]').fill('Wohnzimmer Timer');
+ await page.locator('[data-path="duration_minutes"]').fill('2');
+ assert.equal(await page.locator('[data-array="days"],#lm-season,[data-op="add-action"],[data-op="remove-action"],[data-op="copy-action"]').count(),0);
+ assert.equal(await page.locator('[data-path="actions.0.mode"] option[value="off"]').count(),0);
+ await page.evaluate(()=>{const c=document.querySelector('light-manager-card');c.editor.value.targets=['l'];c.editor.value.actions[0].targets=['l'];c.render();});
+ await page.locator('[data-op="commit"]').click();await page.waitForFunction(()=>host.config.programs.some(p=>p.kind==='timer'));
+ assert.ok(await page.locator('#lm-program-group-timer').count());
+ for(const width of [1100,390,320])for(const dark of [false,true]){
+   await page.setViewportSize({width,height:900});
+   await page.evaluate(dark=>{for(const [name,value] of Object.entries({'--ha-card-background':dark?'#202020':'#ffffff','--primary-text-color':dark?'#eeeeee':'#212121','--secondary-text-color':dark?'#bbbbbb':'#727272','--divider-color':dark?'#555555':'#e0e0e0'}))document.documentElement.style.setProperty(name,value);},dark);
+   await nav('timers').click();
+   assert.equal(await nav('timers').locator('svg').getAttribute('data-icon'),'timer');
+   assert.equal(await page.locator('[data-op="timer-start"] svg').getAttribute('data-icon'),'media-play');
+   await page.locator('[data-op="timer-start"]').click();
+   await page.locator('[data-op="timer-stop"]').waitFor();
+   assert.match(await page.locator('[data-timer-end]').innerText(),/00:0[12]:[0-5][0-9]/);
+   assert.equal(await page.locator('ha-card').evaluate(e=>e.scrollWidth>e.clientWidth),false);
+   await page.screenshot({path:path.join(root,'test-results/kit-qa-timer-'+width+'-'+(dark?'dark':'light')+'.png'),fullPage:true});
+   await page.locator('[data-op="timer-stop"]').click();
+   await page.locator('[data-op="timer-start"]').waitFor();
+ }
+ await page.evaluate(async()=>{host.permissions={view:true,manage:false};await document.querySelector('light-manager-card').refresh();});
+ assert.equal(await page.locator('[data-op="timer-start"]').isDisabled(),true);
+ await page.evaluate(async()=>{host.permissions={view:true,manage:true};await document.querySelector('light-manager-card').refresh();});
  await nav('help').click();
- assert.ok((await page.locator('.howto').innerText()).includes('HA UI Kit 1.7.0'));
+ assert.ok((await page.locator('.howto').innerText()).includes('HA UI Kit 1.18.2'));
  assert.deepEqual(errors,[]);
  console.log('UI Kit migration passed: desktop/mobile, DE/EN, themes, settings folds, names, group counts and folds, program editing, native dialog and Escape.');
  await browser.close();server.close();

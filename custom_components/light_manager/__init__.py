@@ -32,7 +32,7 @@ from .engine import Engine, validate, restrict_scene_config, scene_matches
 from .alarm_schedule import async_alarm_schedule
 
 DOMAIN = 'light_manager'
-VERSION = '1.7.0'
+VERSION = '1.8.0'
 SIGNAL = DOMAIN + '_update'
 _LOGGER = logging.getLogger(__name__)
 
@@ -46,7 +46,7 @@ async def async_setup(hass, config):
         '/light-manager',
         str(Path(__file__).parent / 'frontend'), False)])
     frontend.add_extra_js_url(hass, '/light-manager/light-manager-card.js?v=' + VERSION)
-    for command in (ws_get, ws_save):
+    for command in (ws_get, ws_save, ws_timer):
         websocket_api.async_register_command(hass, command)
 
     async def vacation(call):
@@ -301,6 +301,7 @@ class Manager:
                                   if datetime.fromisoformat(row['time']).astimezone(ZoneInfo(self.hass.config.time_zone)).date() == local.date()],
                 'warnings': self.engine.warnings + list(self.errors.values()), 'history': list(reversed(self.history)),
                 'planned': self.engine.upcoming(now, self.solar), 'calculated': calculated, 'sun': sun, 'today': str(local.date()),
+                'timers': {ident: {'ends_at': slot['ends_at']} for ident, slot in self.engine.rt.get('timers', {}).items()},
                 'timezone': self.hass.config.time_zone,'vacation':vacation_client.status(self.hass,self.legacy_vacation(),DOMAIN)}
 
     def drop_removed_targets_from_finished_once(self, config):
@@ -344,6 +345,11 @@ class Manager:
                 raise ValueError('Die Konfiguration wurde zwischenzeitlich geändert. Bitte neu laden; deine Eingaben bleiben erhalten.')
             checked = validate(self.drop_removed_targets_from_finished_once(config))
             checked['vacation']=self.vacation_snapshot()['enabled']
+            running = self.engine.rt.get('timers', {})
+            retained = {p['id']: p for p in checked['programs'] if p['kind'] == 'timer'}
+            previous_timers = {p['id']: p for p in self.engine.config['programs'] if p['kind'] == 'timer'}
+            if any(retained.get(ident) != previous_timers.get(ident) for ident in running):
+                raise ValueError('Laufende Timer zuerst stoppen.')
             self.engine.validate_reschedules(checked, utcnow(), self.solar)
             self.validate_live(checked)
             previous, previous_revision = deepcopy(self.engine), self.revision
@@ -392,6 +398,88 @@ class Manager:
         data = {'entity_id': e, **({} if domain == 'switch' else self.service_data(a, states[e]))}
         await self.hass.services.async_call(domain, 'turn_off' if a['mode'] == 'off' else 'turn_on', data, blocking=True)
 
+    def timer_commands(self, action, entities):
+        if action['mode'] == 'scene':
+            return [{'action': deepcopy(action), 'entities': sorted(entities)}]
+        return [{'action': deepcopy(action), 'entities': [e]} for e in sorted(entities)]
+
+    async def dispatch_timer(self, commands):
+        """One attempt per command, just like scheduled failures; never retry a disconnected lamp."""
+        for cmd in commands:
+            try:
+                async with asyncio.timeout(15):
+                    await self.execute(cmd, self.states())
+            except Exception as err:
+                self.log(f'{", ".join(cmd["entities"])}: {err}', error=True, command=cmd)
+            else:
+                self.log(f'{", ".join(cmd["entities"])} → {cmd["action"]["mode"]}', command=cmd)
+        await self.persist()
+
+    async def timer(self, ident, operation, user):
+        async with self.lock:
+            if self.stopped:
+                raise ValueError('Light Manager nicht verfügbar.')
+            running = self.engine.rt.setdefault('timers', {})
+            if operation == 'stop':
+                slot = running.get(ident)
+                if slot is None:
+                    raise ValueError('Timer läuft nicht.')
+                self.check_timer_permissions(user, slot['permission_entities'])
+                await self.finish_timer(ident)
+            else:
+                p = next((p for p in self.engine.config['programs'] if p['id'] == ident and p['kind'] == 'timer'), None)
+                if p is None or not p['enabled'] or not p['actions'][0]['enabled']:
+                    raise ValueError('Timer nicht verfügbar.')
+                if ident in running:
+                    raise ValueError('Timer läuft bereits.')
+                states = self.states()
+                a = p['actions'][0]
+                selected = self.engine.target_lamps(p['targets'], states)
+                lamps = [l['entity'] for l in self.engine.config['lamps'] if l['id'] in selected]
+                entities = self.engine.expand(p['targets'], states)
+                if not entities:
+                    raise ValueError('Keine Lampen zugeordnet.')
+                if any(entities.intersection(slot['entities']) for slot in running.values()):
+                    raise ValueError('Für diese Lampen läuft bereits ein Timer.')
+                if a['mode'] == 'scene' and not all(scene_matches(e, a['scene']) for e in lamps):
+                    raise ValueError('Hue-Szene passt nicht zur Auswahl.')
+                if a['mode'] == 'scene' and a['scene'] not in {x['entity'] for x in self.catalog()}:
+                    raise ValueError('Hue-Szene nicht verfügbar.')
+                permission_entities = set(lamps) | entities
+                self.check_timer_permissions(user, permission_entities | ({a['scene']} if a['mode'] == 'scene' else set()))
+                slot = {'ends_at': (utcnow() + timedelta(minutes=p['duration_minutes'])).isoformat(),
+                        'entities': sorted(entities), 'permission_entities': sorted(permission_entities)}
+                # Persist the fixed scope and deadline before issuing any start command.
+                running[ident] = slot
+                try:
+                    await self.persist()
+                except Exception:
+                    del running[ident]
+                    raise
+                await self.dispatch_timer(self.timer_commands(a, entities))
+            async_dispatcher_send(self.hass, SIGNAL)
+
+    @staticmethod
+    def check_timer_permissions(user, entities):
+        if not all(user.permissions.check_entity(e, POLICY_CONTROL) for e in entities):
+            raise PermissionError('Keine HA-Bedienberechtigung für diese Lampe.')
+
+    async def finish_timer(self, ident):
+        running = self.engine.rt['timers']
+        slot = running.pop(ident)
+        try:
+            # Claim completion before service calls. Restart must never replay it.
+            await self.persist()
+        except Exception:
+            running[ident] = slot
+            raise
+        await self.dispatch_timer(self.timer_commands({'mode': 'off'}, slot['entities']))
+
+    async def expire_timers(self):
+        for ident, slot in list(self.engine.rt.get('timers', {}).items()):
+            if datetime.fromisoformat(slot['ends_at']) <= utcnow():
+                await self.finish_timer(ident)
+
     async def evaluate(self):
         self.engine.config['vacation']=self.vacation_snapshot()['enabled']
         now = utcnow(); states = self.states()
@@ -425,6 +513,7 @@ class Manager:
                 for entity in c['entities']: failed.pop(entity, None)
                 self.log(f'{", ".join(c["entities"])} → {c["action"]["mode"]}', command=c)
         await self.persist()
+        await self.expire_timers()
         async_dispatcher_send(self.hass, SIGNAL)
 
     async def pulse(self, _event=None):
@@ -476,5 +565,20 @@ async def ws_save(hass, connection, msg):
                 raise PermissionError('Keine HA-Leseberechtigung für diesen Sensor.')
         await m.save(msg['config'], msg['revision'])
         connection.send_result(msg['id'], {**m.snapshot(),'permissions':{'view':True,'manage':True}})
+    except (ValueError, TypeError, KeyError, PermissionError) as err:
+        connection.send_error(msg['id'], 'light_manager_error', str(err))
+
+@websocket_api.websocket_command({vol.Required('type'): DOMAIN + '/timer',
+                                 vol.Required('program'): str, vol.Required('operation'): vol.In(('start','stop'))})
+@websocket_api.async_response
+async def ws_timer(hass, connection, msg):
+    try:
+        m = hass.data.get(DOMAIN)
+        if not m: raise ValueError('Bitte zuerst die Integration Light Manager hinzufügen.')
+        require(hass, connection.user, DOMAIN, 'manage', connection.user.is_admin)
+        if msg['operation'] not in ('start', 'stop'):
+            raise ValueError('Ungültige Timeraktion.')
+        await m.timer(msg['program'], msg['operation'], connection.user)
+        connection.send_result(msg['id'], {**m.snapshot(), 'permissions': {'view': True, 'manage': True}})
     except (ValueError, TypeError, KeyError, PermissionError) as err:
         connection.send_error(msg['id'], 'light_manager_error', str(err))

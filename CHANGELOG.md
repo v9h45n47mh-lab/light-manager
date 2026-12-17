@@ -1,3 +1,10 @@
+## 1.8.0
+
+- Add reusable countdown timer programs and a dedicated Timer navigation icon from HA UI Kit 1.18.2.
+- Start immediately with configured on settings or Hue scene; turn off automatically after the configured duration, or stop early.
+- Persist running deadlines and fixed targets across restarts. Reject concurrent overlapping timers and retain existing schedule and sensor behavior, permissions and no-retry failure handling.
+- Update German and English help.
+
 # Changelog
 
 ## 1.7.0

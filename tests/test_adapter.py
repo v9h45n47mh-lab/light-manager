@@ -396,3 +396,77 @@ class DailyHistoryTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.m.snapshot()['daily_history'], [])
         await self.m.persist()
         self.assertEqual(self.m.daily_history, [])
+
+class TimerTests(IsolatedAsyncioTestCase):
+    setUp = AdapterTests.setUp
+    # Reuse the HA fixture but not the inherited regression tests.
+    async def test_timer_start_and_expire_once_after_restart(self):
+        c = fixture(program('timer','timer',[action('start')],targets=['l'],duration_minutes=2))
+        await self.m.save(c,0)
+        self.hass.services.async_call.assert_not_called()
+        user=types.SimpleNamespace(permissions=types.SimpleNamespace(check_entity=lambda *a:True))
+        await self.m.timer('timer','start',user)
+        self.assertEqual(self.hass.services.async_call.call_args.args,
+                         ('light','turn_on',{'entity_id':'light.flur','transition':0,'brightness_pct':80}))
+        self.assertIn('timer',self.m.snapshot()['timers'])
+        # Restore the actual stored state, not the browser.
+        stored=deepcopy(self.m._saved)
+        self.m.engine=adapter.Engine(stored['config'],stored['runtime'])
+        self.now+=adapter.timedelta(minutes=1)
+        await self.m.evaluate()
+        self.assertEqual(self.hass.services.async_call.call_count,1)
+        self.now+=adapter.timedelta(minutes=1)
+        await self.m.evaluate()
+        self.assertEqual(self.hass.services.async_call.call_args.args,('light','turn_off',{'entity_id':'light.flur','transition':0}))
+        self.assertNotIn('timer',self.m.snapshot()['timers'])
+        await self.m.evaluate()
+        self.assertEqual(self.hass.services.async_call.call_count,2)
+
+    async def test_timer_stop_and_overlap_with_switch(self):
+        c=fixture(program('first','timer',[action('a1')],targets=['l'],duration_minutes=5),
+                  program('second','timer',[action('a2')],targets=['l'],duration_minutes=5))
+        c['lamps'][0]['entity']='switch.plug';self.s['switch.plug']=state('off')
+        await self.m.save(c,0)
+        user=types.SimpleNamespace(permissions=types.SimpleNamespace(check_entity=lambda *a:True))
+        await self.m.timer('first','start',user)
+        self.assertEqual(self.hass.services.async_call.call_args.args,('switch','turn_on',{'entity_id':'switch.plug'}))
+        with self.assertRaises(ValueError):await self.m.timer('first','start',user)
+        with self.assertRaises(ValueError):await self.m.timer('second','start',user)
+        with self.assertRaises(ValueError):await self.m.save(fixture(),1)
+        await self.m.timer('first','stop',user)
+        self.assertEqual(self.hass.services.async_call.call_args.args,('switch','turn_off',{'entity_id':'switch.plug'}))
+        await self.m.timer('second','start',user)
+        self.assertEqual(self.hass.services.async_call.call_count,3)
+
+    async def test_timer_permissions_and_failed_completion(self):
+        c=fixture(program('timer','timer',[action('start')],targets=['l'],duration_minutes=1))
+        await self.m.save(c,0)
+        user=types.SimpleNamespace(is_admin=False,permissions=types.SimpleNamespace(check_entity=lambda *a:False))
+        conn=types.SimpleNamespace(user=user,send_result=Mock(),send_error=Mock())
+        msg={'id':1,'program':'timer','operation':'start'}
+        await adapter.ws_timer(self.hass,conn,msg)
+        conn.send_error.assert_called_once()
+        user.is_admin=True
+        await adapter.ws_timer(self.hass,conn,msg)
+        self.hass.services.async_call.assert_not_called()
+        user.permissions.check_entity=lambda *a:True
+        await adapter.ws_timer(self.hass,conn,msg)
+        self.hass.services.async_call.assert_called_once()
+        self.s['light.flur']['state']='unavailable';self.now+=adapter.timedelta(minutes=1)
+        await self.m.evaluate()
+        self.assertTrue(self.m.daily_history[-1]['error'])
+        self.s['light.flur']['state']='on'
+        await self.m.evaluate()
+        self.hass.services.async_call.assert_called_once()
+        self.assertFalse(self.m.snapshot()['timers'])
+
+    async def test_timer_scene_scope_and_fixed_targets(self):
+        c=fixture(program('timer','timer',[action('start',mode='scene',scene='scene.flur_abend')],targets=['l'],duration_minutes=1))
+        self.s['scene.flur_abend']=state('unknown')
+        await self.m.save(c,0)
+        user=types.SimpleNamespace(permissions=types.SimpleNamespace(check_entity=lambda *a:True))
+        await self.m.timer('timer','start',user)
+        self.assertEqual(self.hass.services.async_call.call_args.args,('scene','turn_on',{'entity_id':'scene.flur_abend','transition':0}))
+        self.now+=adapter.timedelta(minutes=1)
+        await self.m.evaluate()
+        self.assertEqual(self.hass.services.async_call.call_args.args,('light','turn_off',{'entity_id':'light.flur','transition':0}))
