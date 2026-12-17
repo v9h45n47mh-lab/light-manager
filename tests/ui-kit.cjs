@@ -418,6 +418,7 @@ const server=http.createServer((req,res)=>{
  assert.equal(await page.locator('[data-colormode]').count(),0);
  await page.keyboard.press('Escape');
  // Timer program uses one on action, the existing target selector, and no calendar fields.
+ await nav('programs').click();
  await page.evaluate(()=>{const card=document.querySelector('light-manager-card');card.open('programs');});
  await page.locator('[data-path="kind"]').selectOption('timer');
  await page.locator('[data-path="name"]').fill('Wohnzimmer Timer');
@@ -426,7 +427,7 @@ const server=http.createServer((req,res)=>{
  assert.equal(await page.locator('[data-path="actions.0.mode"] option[value="off"]').count(),0);
  await page.evaluate(()=>{const c=document.querySelector('light-manager-card');c.editor.value.targets=['l'];c.editor.value.actions[0].targets=['l'];c.render();});
  await page.locator('[data-op="commit"]').click();await page.waitForFunction(()=>host.config.programs.some(p=>p.kind==='timer'));
- assert.ok(await page.locator('#lm-program-group-timer').count());
+ await page.locator('#lm-program-group-timer').waitFor();
  for(const width of [1100,390,320])for(const dark of [false,true]){
    await page.setViewportSize({width,height:900});
    await page.evaluate(dark=>{for(const [name,value] of Object.entries({'--ha-card-background':dark?'#202020':'#ffffff','--primary-text-color':dark?'#eeeeee':'#212121','--secondary-text-color':dark?'#bbbbbb':'#727272','--divider-color':dark?'#555555':'#e0e0e0'}))document.documentElement.style.setProperty(name,value);},dark);
