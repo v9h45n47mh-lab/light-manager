@@ -1,6 +1,6 @@
 import {UI_CSS, UI_VERSION, icon as uiIcon, button as uiButton, iconButton, programAddButton, navigation, section as uiSection, row as uiRow, toggle as uiToggle, programGroup, programRow, actionRow, field as uiField, selectField, dialog as uiDialog, notice, versionInfo, bindUI, multiSelect, checkboxGroup, weekdayPicker, rangeControl, whiteTemperatureControl, colourPicker, timeWindow, seasonPicker, actionEditor as uiActionEditor, sensorOverview, historyList, languagePicker, backupControls, helpContent, feedback, emptyState, dayAgenda, statusBadge, programOrderButtons, confirmDialog, downloadJSON} from './family-ui/1.18.2/family-ui.js';
-/* Light Manager 1.8.1 — no external assets, dependencies or network services. */
-const LM_VERSION = '1.8.1';
+/* Light Manager 1.9.0 — no external assets, dependencies or network services. */
+const LM_VERSION = '1.9.0';
 const lmClone = x => JSON.parse(JSON.stringify(x));
 const lmEsc = x => String(x ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const lmId = () => globalThis.crypto?.randomUUID?.() || 'lm_' + Date.now().toString(36) + Math.random().toString(36).slice(2);
@@ -15,6 +15,7 @@ Object.assign(LM_EN,{'Alle sichtbaren auswählen':'Select all visible','Auswahl 
 Object.assign(LM_EN,{'Wecker':'Alarm','Einige Wecker-Schaltzeiten konnten nicht geladen werden.':'Some alarm switching times could not be loaded.'});
 Object.assign(LM_EN,{'Keine Schaltzeiten in den nächsten 24 Stunden.':'No switching times in the next 24 hours.'});
 Object.assign(LM_EN,{'Timer':'Timer','Dauer (Minuten)':'Duration (minutes)','Timer starten':'Start timer','Timer stoppen':'Stop timer','Keine Timer vorhanden.':'No timers yet.','Timer läuft bereits.':'Timer already running.','Timer läuft nicht.':'Timer is not running.','Timer nicht verfügbar.':'Timer unavailable.','Für diese Lampen läuft bereits ein Timer.':'A timer is already running for these lights.','Laufende Timer zuerst stoppen.':'Stop running timers first.','Timerdauer: 1 bis 1440 Minuten erforderlich.':'Timer duration must be 1 to 1440 minutes.','Ein Timer benötigt genau eine Schaltaktion.':'A timer requires exactly one action.','Timer müssen eine aktive Einschaltaktion enthalten.':'Timers require an enabled turn-on action.','Min.':'min','Läuft':'Running','Ausschalten nach Ablauf':'Turn off when finished'});
+Object.assign(LM_EN,{'Ad-hoc-Schaltungen':'Ad-hoc lighting','Lampe':'Light','An':'On','Keine Lampen verfügbar.':'No lights available.','Einschalten / Übernehmen':'Turn on / apply','Schaltbefehl übergeben.':'Command accepted.','Lampe nicht verfügbar.':'Light unavailable.','Keine HA-Bedienberechtigung für diese Lampe.':'No HA control permission for this light.','Hue-Szene nicht verfügbar oder nicht zulässig.':'Hue scene unavailable or not permitted.','Ungültige Helligkeit.':'Invalid brightness.','Ungültige Farbtemperatur.':'Invalid color temperature.','Ungültige Farbe.':'Invalid color.'});
 const LM_DAYS = ['Mo','Di','Mi','Do','Fr','Sa','So'];
 const lmAction = () => ({id:lmId(),enabled:true,mode:'on',targets:[],brightness:100,kelvin:null,rgb:null,
   event:'fixed',time:'18:00',offset:0,earliest:'00:00',latest:'23:59',sensors:[],delay:120,lux_entity:'',lux_on:80,lux_off:150,on_delay:120,end_action:'restore',lux_end:'above',skips:[]});
@@ -64,6 +65,13 @@ class LightManagerCard extends HTMLElement {
   connectedCallback(){
     this.unbindUI ||= bindUI(this.shadowRoot,async ({action,data,checked,element,value,valid})=>{
       if(this.busy)return;
+      if(action?.startsWith('lm-adhoc-')){
+        if(action==='lm-adhoc-on'||action==='lm-adhoc-off'){await this.sendAdhoc(action==='lm-adhoc-on'?'on':'off');return;}
+        if(this.adhocDraft&&['lm-adhoc-brightness','lm-adhoc-temperature','lm-adhoc-colour'].includes(action)){
+          this.adhocDraft[{'lm-adhoc-brightness':'brightness','lm-adhoc-temperature':'kelvin','lm-adhoc-colour':'rgb'}[action]]=value;
+        }
+        return;
+      }
       if(action==='lm-language'){this._language=data.language;try{localStorage.setItem(this.languageKey,this._language);}catch{}this.render();return;}
       if(action==='lm-export'){downloadJSON({product:'Light Manager',version:LM_VERSION,config:this.config},{filename:'Light-Manager-Sicherung-'+this.data.today+'.json'});return;}
       if(action==='lm-import'){
@@ -199,6 +207,10 @@ class LightManagerCard extends HTMLElement {
   removeBtn(section,id){return this.btn('delete',this.icon('delete'),`data-section="${section}" data-id="${lmEsc(id)}" title="Löschen" aria-label="Löschen"`,'icon danger');}
   empty(title,body){return emptyState([this.t(title),this.t(body)].filter(Boolean).join(' '));}
   render(){const d=this.data,ed=this.editor,sameEditor=ed&&ed===this.renderedEditor;
+    // Keep the native device picker mounted across polls and manual command replies.
+    if(this.tab==='adhoc'&&!ed&&!this.error&&this.shadowRoot.querySelector('#lm-adhoc')&&this.adhocPickerKey===this.adhocKey()){
+      this.syncAdhoc();return;
+    }
     const focused=this.shadowRoot.activeElement;
     const focusState=sameEditor&&focused?.closest('dialog')?{path:focused.dataset.path,start:focused.selectionStart,end:focused.selectionEnd}:null;
     if(ed&&!this.renderedEditor&&(focused?.dataset.op||focused?.dataset.action))this.returnFocus={op:focused.dataset.op,id:focused.dataset.id,section:focused.dataset.section,action:focused.dataset.action,program:focused.dataset.program};
@@ -207,12 +219,12 @@ class LightManagerCard extends HTMLElement {
     if(!this.shadowRoot.querySelector('ha-card'))this.shadowRoot.innerHTML='<style></style><ha-card></ha-card><div class="dialog-host"></div>';
     this.shadowRoot.querySelector('style').textContent=UI_CSS+'\n'+LM_STYLE;
     this.shadowRoot.querySelector('ha-card').innerHTML=`
-      ${navigation({compact:true,label:this.t('Lichtsteuerung'),items:[{id:'programs',label:this.t('Programme')},{id:'time',label:this.t('Zeitprogramm'),icon:'schedule'},{id:'sensors',label:this.t('Sensorprogramme'),icon:'sensors'},{id:'timers',label:this.t('Timer'),icon:'timer'}],active:this.tab==='guide'?'help':this.tab==='status'?'settings':this.tab,helpLabel:this.t('Anleitung'),settingsLabel:this.t('Einstellungen')})}
+      ${navigation({compact:true,label:this.t('Lichtsteuerung'),items:[{id:'programs',label:this.t('Programme')},{id:'time',label:this.t('Zeitprogramm'),icon:'schedule'},{id:'sensors',label:this.t('Sensorprogramme'),icon:'sensors'},{id:'timers',label:this.t('Timer'),icon:'timer'},{id:'adhoc',label:this.t('Ad-hoc-Schaltungen'),icon:'media-play'}],active:this.tab==='guide'?'help':this.tab==='status'?'settings':this.tab,helpLabel:this.t('Anleitung'),settingsLabel:this.t('Einstellungen')})}
       ${d&&['programs','sensors'].includes(this.tab)?this.overview():''}
       <main>${this.error&&!ed?`<div class="fui-feedback error" role="alert">${lmEsc(this.message(this.error))}</div>`:''}
       ${d&&d.version!==LM_VERSION?'<div class="fui-feedback error">Versionskonflikt. Home Assistant neu starten und Browser neu laden.</div>':''}
       ${!d?this.empty('Integration unter Geräte & Dienste hinzufügen.',''):
-        (this.tab==='settings'?this.settings():this.tab==='time'?this.timePage():this.tab==='sensors'?this.sensorPage():this.tab==='timers'?this.timerPage():this.tab==='status'?this.statusPage():this.tab==='guide'?helpContent({content:versionInfo({frontend:LM_VERSION,backend:d.version,ui:UI_VERSION,label:this.t('Oberfläche'),backendLabel:this.t('Integration')})+this.guide()+(this.language()==='en'?'<h3>Sorting</h3><p>Hold a drag handle and move it to the target position. This works with mouse and touch for programs and areas. At a focused handle, use arrow keys or Home/End; Escape cancels a drag. Up/down sorting buttons are removed.</p><h3>Central vacation mode</h3><p>Vacation-paused actions remain visible in Schedule, greyed out with the Vacation pause reason and without action buttons. They are never executed while paused. Vacation mode is managed only in Family Administration → Vacation mode. All participating apps follow that state. Each program keeps its Pause during vacation option. If Family Administration is temporarily unavailable, the last confirmed state is retained.</p><h3>Permissions</h3><p>Application permissions are managed per role in Family Administration → Light Manager. Read-only roles can view programs; management requires the corresponding grant. Native Home Assistant device permissions still apply.</p>':'<h3>Sortieren</h3><p>Sortiergriff gedrückt halten und an die gewünschte Stelle ziehen. Das funktioniert für Programme und Bereiche mit Maus und Touch. Am fokussierten Griff sind Pfeiltasten und Pos1/Ende möglich; Escape bricht Ziehen ab. Auf-/Ab-Pfeilbuttons entfallen.</p><h3>Zentraler Urlaubsmodus</h3><p>Durch Urlaub pausierte Schaltungen bleiben in Zeitprogramme ausgegraut mit dem Hinweis Urlaubspause sichtbar. Ihre Aktionsbuttons sind ausgeblendet; während der Pause werden sie nicht ausgeführt. Urlaubsmodus ausschließlich unter Family Administration → Urlaubsmodus verwalten. Alle beteiligten Apps verwenden diesen Status. Die Option Im Urlaub pausieren bleibt je Programm erhalten. Ist Family Administration vorübergehend nicht verfügbar, gilt der zuletzt bestätigte Status.</p><h3>Berechtigungen</h3><p>Anwendungsrechte werden je Rolle unter Family Administration → Light Manager verwaltet. Leserechte erlauben die Ansicht; Änderungen benötigen die Verwaltungsfreigabe. Die HA-Geräterechte gelten zusätzlich.</p>')}):this.programPage())}</main>`;
+        (this.tab==='settings'?this.settings():this.tab==='time'?this.timePage():this.tab==='sensors'?this.sensorPage():this.tab==='timers'?this.timerPage():this.tab==='adhoc'?this.adhocPage():this.tab==='status'?this.statusPage():this.tab==='guide'?helpContent({content:versionInfo({frontend:LM_VERSION,backend:d.version,ui:UI_VERSION,label:this.t('Oberfläche'),backendLabel:this.t('Integration')})+this.guide()+(this.language()==='en'?'<h3>Sorting</h3><p>Hold a drag handle and move it to the target position. This works with mouse and touch for programs and areas. At a focused handle, use arrow keys or Home/End; Escape cancels a drag. Up/down sorting buttons are removed.</p><h3>Central vacation mode</h3><p>Vacation-paused actions remain visible in Schedule, greyed out with the Vacation pause reason and without action buttons. They are never executed while paused. Vacation mode is managed only in Family Administration → Vacation mode. All participating apps follow that state. Each program keeps its Pause during vacation option. If Family Administration is temporarily unavailable, the last confirmed state is retained.</p><h3>Permissions</h3><p>Application permissions are managed per role in Family Administration → Light Manager. Read-only roles can view programs; management requires the corresponding grant. Native Home Assistant device permissions still apply.</p>':'<h3>Sortieren</h3><p>Sortiergriff gedrückt halten und an die gewünschte Stelle ziehen. Das funktioniert für Programme und Bereiche mit Maus und Touch. Am fokussierten Griff sind Pfeiltasten und Pos1/Ende möglich; Escape bricht Ziehen ab. Auf-/Ab-Pfeilbuttons entfallen.</p><h3>Zentraler Urlaubsmodus</h3><p>Durch Urlaub pausierte Schaltungen bleiben in Zeitprogramme ausgegraut mit dem Hinweis Urlaubspause sichtbar. Ihre Aktionsbuttons sind ausgeblendet; während der Pause werden sie nicht ausgeführt. Urlaubsmodus ausschließlich unter Family Administration → Urlaubsmodus verwalten. Alle beteiligten Apps verwenden diesen Status. Die Option Im Urlaub pausieren bleibt je Programm erhalten. Ist Family Administration vorübergehend nicht verfügbar, gilt der zuletzt bestätigte Status.</p><h3>Berechtigungen</h3><p>Anwendungsrechte werden je Rolle unter Family Administration → Light Manager verwaltet. Leserechte erlauben die Ansicht; Änderungen benötigen die Verwaltungsfreigabe. Die HA-Geräterechte gelten zusätzlich.</p>')}):this.programPage())}</main>`;
     const previousDialog=this.shadowRoot.querySelector('dialog');
     previousDialog?.close();
     this.shadowRoot.querySelector('.dialog-host').innerHTML=ed?this.dialog():'';
@@ -229,7 +241,7 @@ class LightManagerCard extends HTMLElement {
     }
     if(d?.permissions?.manage===false){
       for(const control of this.shadowRoot.querySelectorAll('button[data-op],button[role="switch"],button[data-action="lm-area-order"],button[data-action="lm-move"],button[data-action="lm-skip"],input,select')){
-        if(!['tab','refresh','help','status'].includes(control.dataset.op))control.disabled=true;
+        if(control.id!=='lm-adhoc-device'&&!['tab','refresh','help','status'].includes(control.dataset.op))control.disabled=true;
       }
     }
     this.shadowRoot.querySelector('nav').scrollLeft=navScroll;
@@ -244,6 +256,7 @@ class LightManagerCard extends HTMLElement {
       if(input?.setSelectionRange&&focusState.start!=null)try{input.setSelectionRange(focusState.start,focusState.end);}catch{}
     }
     this.renderedEditor=ed;
+    if(this.tab==='adhoc')this.syncAdhoc(true);
   }
   loadProgramFolds(){
     const key='light-manager:folds:'+(this._hass?.user?.id||'local');
@@ -293,6 +306,79 @@ class LightManagerCard extends HTMLElement {
     return [Math.floor(remaining/3600),Math.floor(remaining/60)%60,remaining%60].map(n=>String(n).padStart(2,'0')).join(':');
   }
   updateCountdowns(){for(const node of this.shadowRoot.querySelectorAll('[data-timer-end]'))node.textContent=this.t('Läuft')+' · '+this.countdown(node.dataset.timerEnd);}
+  adhocDevices(){
+    const available=new Map((this.data?.adhoc||[]).map(d=>[d.id,d]));
+    return this.config?this.lampAreaGroups().flatMap(g=>g.lamps.map(l=>available.get(l.id)).filter(Boolean)):[];
+  }
+  adhocKey(){
+    return JSON.stringify([this.language(),this._hass?.user?.id,this.data?.version,this.data?.permissions?.manage,this.adhocDevices().map(d=>[d.id,d.name])]);
+  }
+  adhocDevice(){return this.adhocDevices().find(d=>d.id===this.adhocTarget);}
+  selectAdhoc(id){
+    if(id===this.adhocTarget&&this.adhocDraft)return;
+    this.adhocTarget=id;
+    this.adhocDraft={brightness:null,colorMode:'last',kelvin:null,rgb:[255,112,0]};
+    this.adhocFeedback=null;this.adhocControlsKey=null;
+  }
+  adhocPage(){
+    const devices=this.adhocDevices();
+    if(!devices.some(d=>d.id===this.adhocTarget))this.selectAdhoc(devices[0]?.id||'');
+    this.adhocPickerKey=this.adhocKey();
+    if(!devices.length)return '<div id="lm-adhoc">'+this.empty('Keine Lampen verfügbar.','')+'</div>';
+    return '<div id="lm-adhoc">'+selectField({id:'lm-adhoc-device',label:this.t('Lampe'),value:this.adhocTarget,
+      options:devices.map(d=>({value:d.id,label:d.name}))}).replaceAll('<option ','<option data-user-content ')+'<div id="lm-adhoc-state"></div><div id="lm-adhoc-controls"></div><div id="lm-adhoc-feedback" aria-live="polite"></div></div>';
+  }
+  syncAdhoc(force=false){
+    const target=this.adhocDevice(),state=this.shadowRoot.getElementById('lm-adhoc-state'),controls=this.shadowRoot.getElementById('lm-adhoc-controls'),message=this.shadowRoot.getElementById('lm-adhoc-feedback');
+    if(!target||!state||!controls)return;
+    const draft=this.adhocDraft,blocked=this.data.permissions?.manage===false||!target.control||!target.available||this.data.version!==LM_VERSION||this.busy;
+    const status=target.state==='on'?'An':target.state==='off'?'Aus':'Nicht verfügbar';
+    const statusHtml=uiRow({title:this.t('Aktueller Zustand'),trailing:'<span>'+lmEsc(this.t(status))+'</span>'});
+    if(state.innerHTML!==statusHtml)state.innerHTML=statusHtml;
+    const key=JSON.stringify([target.id,target.control,target.available,target.brightness,target.white,target.color,target.scenes,this.language(),blocked,draft.colorMode]);
+    if(force||key!==this.adhocControlsKey){
+      if(!target.brightness)draft.brightness=null;
+      const modes=[{value:'last',label:this.t('Letzte Einstellung')},...(target.white?[{value:'white',label:this.t('Weißtöne')}]:[]),...(target.color?[{value:'color',label:this.t('Farbe')}]:[])];
+      const scene=target.scenes.includes(draft.colorMode);
+      if(!scene&&!modes.some(m=>m.value===draft.colorMode)){draft.colorMode='last';draft.kelvin=null;}
+      if(target.scenes.length)modes.push({label:this.t('Hue-Szenen'),options:target.scenes.map(s=>({value:s,label:this.sceneName(s)}))});
+      let body='';
+      if(target.brightness&&!scene)body+=rangeControl({id:'lm-adhoc-brightness',label:this.t('Helligkeit'),value:draft.brightness,min:1,max:100,keepLabel:this.t('Letzte Einstellung'),action:'lm-adhoc-brightness',disabled:blocked});
+      if(target.white||target.color||target.scenes.length)body+=selectField({id:'lm-adhoc-color-mode',label:this.t('Farbe'),value:draft.colorMode,options:modes,disabled:blocked}).replaceAll('<option value="scene.','<option data-user-content value="scene.');
+      if(draft.colorMode==='white'&&target.white){
+        const [min,max]=target.white;draft.kelvin=Math.max(min,Math.min(max,draft.kelvin??2700));
+        body+='<div class="full">'+(min===max?uiField({id:'lm-adhoc-temperature',label:this.t('Weißtöne'),type:'number',value:min,disabled:true}):whiteTemperatureControl({id:'lm-adhoc-temperature',label:this.t('Weißtöne'),value:draft.kelvin,min,max,disabled:blocked,action:'lm-adhoc-temperature',coldLabel:this.t('Kaltweiß'),warmLabel:this.t('Warmweiß')}))+'</div>';
+      }
+      if(draft.colorMode==='color'&&target.color)body+='<div class="full">'+colourPicker({id:'lm-adhoc-colour',label:this.t('Farbe'),value:draft.rgb,action:'lm-adhoc-colour',disabled:blocked})+'</div>';
+      controls.innerHTML='<div class="grid">'+body+'</div><div class="toolbar">'+
+        uiButton({label:this.t('Einschalten / Übernehmen'),action:'lm-adhoc-on',icon:'media-play',variant:'primary',disabled:blocked})+
+        uiButton({label:this.t('Ausschalten'),action:'lm-adhoc-off',icon:'media-stop',disabled:blocked})+'</div>';
+      this.adhocControlsKey=JSON.stringify([target.id,target.control,target.available,target.brightness,target.white,target.color,target.scenes,this.language(),blocked,draft.colorMode]);
+      this.translateDom(controls);
+    }
+    const error=this.adhocFeedback;
+    const info=error?feedback(this.message(error.text),{kind:error.error?'error':'success'}):!target.available?feedback(this.t('Lampe nicht verfügbar.'),{kind:'warning'}):!target.control?feedback(this.t('Keine HA-Bedienberechtigung für diese Lampe.'),{kind:'warning'}):'';
+    if(message.innerHTML!==info)message.innerHTML=info;
+  }
+  async sendAdhoc(mode){
+    const target=this.adhocDevice(),draft=this.adhocDraft;
+    if(this.busy||!target?.control||!target.available||this.data?.permissions?.manage!==true||this.data?.version!==LM_VERSION)return;
+    let action={mode};
+    if(mode==='on'){
+      if(target.scenes.includes(draft.colorMode))action={mode:'scene',scene:draft.colorMode};
+      else{
+        if(target.brightness&&draft.brightness!=null)action.brightness=Math.round(draft.brightness);
+        if(draft.colorMode==='white'&&target.white)action.kelvin=Math.round(draft.kelvin);
+        if(draft.colorMode==='color'&&target.color)action.rgb=draft.rgb;
+      }
+    }
+    this.busy=true;this.adhocFeedback=null;this.syncAdhoc();
+    try{
+      const reply=await this._hass.callWS({type:'light_manager/adhoc',target:target.id,action});
+      this.data={...this.data,adhoc:reply.adhoc};this.adhocFeedback={text:'Schaltbefehl übergeben.',error:false};
+    }catch(error){this.adhocFeedback={text:error.message||String(error),error:true};}
+    finally{this.busy=false;this.render();}
+  }
   timerPage(){
     const programs=this.config.programs.filter(p=>p.kind==='timer');
     return programs.length?programs.map(p=>{
@@ -561,7 +647,7 @@ class LightManagerCard extends HTMLElement {
       <p>Actions can have names and can be expanded or collapsed together in the editor. Set the weekdays and, if needed, enable the season restriction and enter dates as DD.MM. Lighting controls use the shared brightness, Kelvin and color components. The browser remembers program, group and readings-panel expansion for each user.</p>
       <h3>Time program</h3>
       <p>Actions can use a fixed time, sunrise or sunset. Solar actions support an offset. The calculated switching time respects the earliest and latest times. Schedule shows the next 24 elapsed hours in one chronological list with a short weekday before each time, without day headings. This includes actions after midnight. The icon-only <b>Skip</b> button omits the selected occurrence; its tooltip names the action. Skip and reschedule icons remain side by side, including on mobile. The clock-arrow button moves it once to another future time on the same day, before or after its original time. The recurring schedule stays unchanged. Skipped entries use light-gray text without an extra status line; the return-arrow clock icon restores them. Alarm actions remain read-only. It also lists light actions within the next 24 hours from the optional Wecker Manager, including its sunrise phase. The shared UI Kit alarm symbol marks these entries. Day types use the display name configured in Wecker, falling back to their name when no display name is available. Times and access rights come from the alarm scheduler; editing and skipping remain in Wecker. Failed switching commands are not retried or caught up when a light becomes available again, including after a restart. The next scheduled occurrence is independent. Devices in the switch domain can also be selected as lights. They support on/off only; brightness and color settings in mixed programs apply only to lights. The list refreshes automatically and includes alarm lights even when they are not managed by Light Manager. Use <b>Skip</b> to omit the selected occurrence. Use <b>+ Additional action</b> to schedule a one-time action for later today.</p>
-      <h3>Timers</h3><p>Create a Timer under Programs. Choose lights or areas, one turn-on action (including brightness, color or a compatible Hue scene), and a duration of 1–1440 minutes. There is no season or weekday restriction. In the Timer tab, start with the play icon; the lights turn on immediately and switch off when the countdown ends. Stop switches them off early. Running timers survive dashboard closure and HA restart; the target scope is fixed at start. Overlapping timers for the same lights are rejected. Time and sensor programs continue independently and can still switch those lights. Failed service calls are not retried. Management and native control permissions are required.</p><p>Each saved timer automatically provides four Home Assistant entities: Start, Stop, Active and Remaining time in seconds (updated about every five seconds). Under Settings → Devices &amp; services → Light Manager → Entities, find the buttons and sensors to add to any dashboard. Use button.press in automations, or light_manager.start_timer / light_manager.stop_timer with the program_id attribute. Renaming a timer preserves its entity IDs; copying creates new entities and deleting removes them. The program remains the only configuration source. User-triggered calls require the management role and native control permissions. Trusted internal HA automations without a user context are supported; entity visibility follows HA read permissions.</p><h3>Sensor programs</h3>
+      <h3>Ad-hoc lighting</h3><p>Open the play icon tab and select one configured light, light group or switch. Selecting a device sends no command. Use Turn on / apply or Turn off for immediate control; supported brightness, white temperature, color and matching Hue scenes are available. No program or timer is created. Existing schedules and timers continue independently. Management and native HA read/control permissions apply, including group members. Failed commands are logged without retry.</p><h3>Timers</h3><p>Create a Timer under Programs. Choose lights or areas, one turn-on action (including brightness, color or a compatible Hue scene), and a duration of 1–1440 minutes. There is no season or weekday restriction. In the Timer tab, start with the play icon; the lights turn on immediately and switch off when the countdown ends. Stop switches them off early. Running timers survive dashboard closure and HA restart; the target scope is fixed at start. Overlapping timers for the same lights are rejected. Time and sensor programs continue independently and can still switch those lights. Failed service calls are not retried. Management and native control permissions are required.</p><p>Each saved timer automatically provides four Home Assistant entities: Start, Stop, Active and Remaining time in seconds (updated about every five seconds). Under Settings → Devices &amp; services → Light Manager → Entities, find the buttons and sensors to add to any dashboard. Use button.press in automations, or light_manager.start_timer / light_manager.stop_timer with the program_id attribute. Renaming a timer preserves its entity IDs; copying creates new entities and deleting removes them. The program remains the only configuration source. User-triggered calls require the management role and native control permissions. Trusted internal HA automations without a user context are supported; entity visibility follows HA read permissions.</p><h3>Sensor programs</h3>
       <p>Set the validity window and configure the sensor condition in each action. For illuminance, set the activation and end thresholds and their delays. For motion, an optional lux limit is checked when the action starts. At the end, choose whether to restore, turn off, keep the current state or use the light setting.</p>
       <p>The overview shows whether the program’s conditions are met and lists blocking reasons. Motion does not have to be detected for a motion program to show as active. <b>Pause until tomorrow</b> pauses it until midnight. Use <b>Resume today</b> to end the pause early. An active opening-contact override can remain until the contact closes.</p>
       <h3>Light settings and priority</h3>
@@ -578,7 +664,7 @@ class LightManagerCard extends HTMLElement {
       <p>Schaltaktionen können eigene Namen haben und im Editor gemeinsam auf- oder zugeklappt werden. Wähle die Wochentage und bei Bedarf <b>Saison einschränken</b>. Die Saisonfelder verwenden TT.MM. Helligkeit, Kelvin und Farbe verwenden die gemeinsamen Regler. Der Browser merkt sich je Benutzer den Aufklappzustand der Programmgruppen, Programme und Messwerte.</p>
       <h3>Zeitprogramm</h3>
       <p>Als Auslöser stehen Uhrzeit, Sonnenaufgang und Sonnenuntergang zur Wahl. Bei Sonnenzeiten kannst du einen Versatz einstellen. Die berechnete Schaltzeit berücksichtigt <b>Frühestens</b> und <b>Spätestens</b>. Die Zeitübersicht zeigt die nächsten 24 Stunden in einer durchgehenden chronologischen Liste mit einem Tageskürzel vor jeder Uhrzeit, ohne Tagesüberschriften. Schaltungen nach Mitternacht sind enthalten. Der <b>Skip</b>-Icon-Button ohne sichtbaren Text überspringt den gewählten Termin; der Tooltip benennt die Aktion. Skip und Verschieben bleiben auch mobil nebeneinander. Der Uhr-Pfeil-Button verschiebt ihn einmalig auf eine andere zukünftige Uhrzeit desselben Tages, vor oder nach dem ursprünglichen Zeitpunkt. Der reguläre Programmplan bleibt unverändert. Ausgelassene Termine erscheinen hellgrau ohne zusätzliche Statuszeile; das Rückkehrpfeil-mit-Uhr-Symbol plant sie wieder ein. Wecker-Aktionen bleiben rein lesend. Sie zeigt auch Lichtaktionen des optionalen Wecker Managers innerhalb der nächsten 24 Stunden einschließlich seiner Sonnenaufgangsphase. Das gemeinsame Weckersymbol aus dem UI Kit kennzeichnet diese Einträge. Für Tagestypen wird der Anzeigename aus dem Wecker verwendet, bei älteren Einträgen ohne Anzeigenamen der bisherige Name. Zeiten und Berechtigungen stammen aus der Weckerplanung; Bearbeiten und Aussetzen erfolgen weiterhin im Wecker. Fehlgeschlagene Schaltbefehle werden nicht wiederholt oder beim Wiederverbinden einer Lampe nachgeholt, auch nicht nach einem Neustart. Die nächste geplante Schaltung bleibt unabhängig davon. Geräte der Domain switch können ebenfalls als Lampen ausgewählt werden. Sie unterstützen nur Ein/Aus; Helligkeit und Farbe in gemischten Programmen gelten nur für Lampen. Die Liste aktualisiert sich automatisch und zeigt auch Weckerlampen, die nicht im Light Manager verwaltet werden. Mit <b>Skip</b> überspringst du den gewählten Termin. Über <b>+ Zusätzliche Aktion</b> planst du eine einmalige Schaltung für später am selben Tag.</p>
-      <h3>Timer</h3><p>Lege unter Programme einen Timer an. Wähle Lampen oder Bereiche, genau eine Einschaltaktion (mit Helligkeit, Farbe oder passender Hue-Szene) und eine Dauer von 1–1440 Minuten. Saison und Wochentage entfallen. Im Timer-Tab schaltet das Startsymbol sofort ein; nach Ablauf wird ausgeschaltet. Stopp schaltet vorzeitig aus. Laufende Timer bleiben auch bei geschlossenem Dashboard und HA-Neustart erhalten; die Ziele stehen beim Start fest. Überschneidende Timer für dieselben Lampen sind nicht zulässig. Zeit- und Sensorprogramme laufen unabhängig weiter und können die Lampen weiterhin schalten. Fehlgeschlagene Befehle werden nicht wiederholt. Verwaltungsrechte und HA-Bedienberechtigungen sind erforderlich.</p><p>Jeder gespeicherte Timer erzeugt automatisch vier HA-Entitäten: Starten, Stoppen, Aktiv und Restlaufzeit in Sekunden (Aktualisierung etwa alle fünf Sekunden). Unter Einstellungen → Geräte &amp; Dienste → Light Manager → Entitäten findest du die Buttons und Sensoren für beliebige Dashboards. In Automationen kannst du button.press oder light_manager.start_timer / light_manager.stop_timer mit dem Attribut program_id verwenden. Umbenennen erhält die Entitäts-IDs, Kopieren erzeugt neue Entitäten und Löschen entfernt sie. Die Einstellungen bleiben zentral im Programm. Benutzeraufrufe benötigen Verwaltungsrechte und HA-Bedienberechtigungen. Vertrauenswürdige interne HA-Automationen ohne Benutzerkontext werden unterstützt; die Sichtbarkeit der Entitäten folgt den HA-Leserechten.</p><h3>Sensorprogramme</h3>
+      <h3>Ad-hoc-Schaltungen</h3><p>Öffne den Tab mit dem Startsymbol und wähle eine konfigurierte Lampe, Lichtgruppe oder einen Schalter. Die Auswahl löst keinen Schaltbefehl aus. Mit Einschalten / Übernehmen oder Ausschalten schaltest du sofort. Je nach Gerät sind Helligkeit, Weißtöne, Farbe und passende Hue-Szenen verfügbar. Es wird kein Programm oder Timer angelegt. Bestehende Programme und Timer laufen unabhängig weiter. Verwaltungsrechte sowie HA-Lese- und Bedienrechte gelten auch für Gruppenmitglieder. Fehlgeschlagene Befehle werden ohne Wiederholung protokolliert.</p><h3>Timer</h3><p>Lege unter Programme einen Timer an. Wähle Lampen oder Bereiche, genau eine Einschaltaktion (mit Helligkeit, Farbe oder passender Hue-Szene) und eine Dauer von 1–1440 Minuten. Saison und Wochentage entfallen. Im Timer-Tab schaltet das Startsymbol sofort ein; nach Ablauf wird ausgeschaltet. Stopp schaltet vorzeitig aus. Laufende Timer bleiben auch bei geschlossenem Dashboard und HA-Neustart erhalten; die Ziele stehen beim Start fest. Überschneidende Timer für dieselben Lampen sind nicht zulässig. Zeit- und Sensorprogramme laufen unabhängig weiter und können die Lampen weiterhin schalten. Fehlgeschlagene Befehle werden nicht wiederholt. Verwaltungsrechte und HA-Bedienberechtigungen sind erforderlich.</p><p>Jeder gespeicherte Timer erzeugt automatisch vier HA-Entitäten: Starten, Stoppen, Aktiv und Restlaufzeit in Sekunden (Aktualisierung etwa alle fünf Sekunden). Unter Einstellungen → Geräte &amp; Dienste → Light Manager → Entitäten findest du die Buttons und Sensoren für beliebige Dashboards. In Automationen kannst du button.press oder light_manager.start_timer / light_manager.stop_timer mit dem Attribut program_id verwenden. Umbenennen erhält die Entitäts-IDs, Kopieren erzeugt neue Entitäten und Löschen entfernt sie. Die Einstellungen bleiben zentral im Programm. Benutzeraufrufe benötigen Verwaltungsrechte und HA-Bedienberechtigungen. Vertrauenswürdige interne HA-Automationen ohne Benutzerkontext werden unterstützt; die Sichtbarkeit der Entitäten folgt den HA-Leserechten.</p><h3>Sensorprogramme</h3>
       <p>Lege das Gültigkeitsfenster fest und stelle die Sensorbedingung je Schaltaktion ein. Helligkeitsaktionen haben getrennte Start- und Endschwellen mit eigenen Verzögerungen. Bei Bewegung wird die optionale Lux-Grenze beim Start geprüft. Bei Programmende kannst du den ursprünglichen Zustand wiederherstellen, ausschalten, den Zustand beibehalten oder die Lampeneinstellung verwenden.</p>
       <p>Die Übersicht zeigt, ob die Rahmenbedingungen erfüllt sind, und nennt sonst die Gründe. Ein Bewegungsprogramm kann auch ohne erkannte Bewegung aktiv sein. <b>Bis morgen aussetzen</b> pausiert bis Mitternacht. Über <b>Heute wieder aktivieren</b> kannst du die Pause vorzeitig beenden. Ein bereits aktiver Öffnungsvorrang kann bis zum Schließen bestehen bleiben.</p>
       <h3>Lichtwerte und Vorrang</h3>
@@ -591,6 +677,8 @@ class LightManagerCard extends HTMLElement {
   input(e){const t=e.target;if(this.editor&&t.dataset.contactStates){this.editor.contactInputs[t.dataset.contactStates]=t.value;return;}if(!this.editor||!t.dataset.path||t.type==='checkbox'||t.tagName==='SELECT')return;
     this.setPath(t.dataset.path,t.type==='number'?(t.value===''?null:Number(t.value)):t.value);}
   async change(e){const t=e.target;
+    if(t.id==='lm-adhoc-device'){this.selectAdhoc(t.value);this.syncAdhoc(true);return;}
+    if(t.id==='lm-adhoc-color-mode'){this.adhocDraft.colorMode=t.value;this.syncAdhoc(true);return;}
     if(t.dataset.actionToggle){const c=lmClone(this.config),p=c.programs.find(p=>p.id===t.dataset.program),a=p.actions.find(a=>a.id===t.dataset.actionToggle);a.enabled=t.checked;await this.save(c);this.render();return;}
     if(t.dataset.toggle){const c=lmClone(this.config),p=c.programs.find(p=>p.id===t.dataset.toggle);p.enabled=t.checked;await this.save(c);this.render();return;}
     if(t.id==='lm-backup'){const f=t.files[0];if(!f)return;try{if(f.size>2000000)throw Error(this.t('Sicherung zu groß (maximal 2 MB).'));

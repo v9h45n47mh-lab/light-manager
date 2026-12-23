@@ -1,3 +1,9 @@
+## 1.9.0
+
+- Add an Ad-hoc lighting tab using the shared UI Kit play icon and single native device picker. Select an existing configured light, group or switch; turn it on or off immediately. Apply supported brightness, white temperature, color or matching Hue scenes without saving a program or timer.
+- Keep the picker mounted during selection, polling and command replies; preserve in-progress light settings. Respect existing management and native read/control permissions, including group members and scenes. Failed commands are logged without retry.
+- Keep schedules, sensors, timers and the pinned HA UI Kit 1.18.2 unchanged. Update the German and English help; add backend and desktop/mobile light/dark regressions.
+
 ## 1.8.1
 
 - Automatically expose a native Start button, Stop button, Active binary sensor and Remaining time sensor for every saved countdown timer.

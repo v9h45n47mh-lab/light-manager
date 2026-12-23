@@ -174,7 +174,7 @@ class AdapterTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.m.engine.rt,before);self.m.store.async_save.assert_not_called()
 
     async def test_alarm_schedule_is_opt_in_read_only_and_admin_endpoint_stays_unchanged(self):
-        user=types.SimpleNamespace(is_admin=True,is_active=True,system_generated=False)
+        user=types.SimpleNamespace(is_admin=True,is_active=True,system_generated=False,permissions=types.SimpleNamespace(check_entity=lambda *a:True))
         connection=types.SimpleNamespace(user=user,send_result=Mock(),send_error=Mock())
         before=deepcopy(self.m.engine.rt)
         with patch.object(adapter,'async_alarm_schedule',AsyncMock(return_value={'items': [], 'incomplete': False})) as reader:

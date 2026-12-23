@@ -33,7 +33,7 @@ from .engine import Engine, validate, restrict_scene_config, scene_matches
 from .alarm_schedule import async_alarm_schedule
 
 DOMAIN = 'light_manager'
-VERSION = '1.8.1'
+VERSION = '1.9.0'
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
 SIGNAL = DOMAIN + '_update'
 _LOGGER = logging.getLogger(__name__)
@@ -48,7 +48,7 @@ async def async_setup(hass, config):
         '/light-manager',
         str(Path(__file__).parent / 'frontend'), False)])
     frontend.add_extra_js_url(hass, '/light-manager/light-manager-card.js?v=' + VERSION)
-    for command in (ws_get, ws_save, ws_timer):
+    for command in (ws_get, ws_save, ws_timer, ws_adhoc):
         websocket_api.async_register_command(hass, command)
 
     async def vacation(call):
@@ -425,6 +425,100 @@ class Manager:
         data = {'entity_id': e, **({} if domain == 'switch' else self.service_data(a, states[e]))}
         await self.hass.services.async_call(domain, 'turn_off' if a['mode'] == 'off' else 'turn_on', data, blocking=True)
 
+    def adhoc_targets(self, user, states=None):
+        """Read-only discovery of configured devices, including their actual members."""
+        if states is None:
+            states = self.states()
+        can = user.permissions.check_entity
+        result = []
+        scenes = [e for e, value in states.items()
+                  if e.startswith('scene.') and value.get('state') != 'unavailable'
+                  and getattr(er.async_get(self.hass).async_get(e), 'platform', None) == 'hue'
+                  and can(e, POLICY_READ) and can(e, POLICY_CONTROL)]
+        for lamp in self.engine.config['lamps']:
+            entity = lamp['entity']
+            try:
+                leaves = self.engine.leaves(lamp['id'], states)
+            except ValueError:
+                # Unknown group membership cannot be safely authorized.
+                continue
+            scope = leaves | {entity}
+            if not all(can(e, POLICY_READ) for e in scope):
+                continue
+            lights = [states.get(e, {}).get('attributes', {}) for e in leaves if e.startswith('light.')]
+            modes = [set(attrs.get('supported_color_modes') or []) for attrs in lights]
+            brightness = bool(modes) and all(mode - {'onoff', 'unknown'} for mode in modes)
+            color = bool(modes) and all(mode & {'hs', 'xy', 'rgb', 'rgbw', 'rgbww'} for mode in modes)
+            white = None
+            if modes and all('color_temp' in mode for mode in modes):
+                low = max([1000] + [attrs.get('min_color_temp_kelvin') or 2000 for attrs in lights])
+                high = min([10000] + [attrs.get('max_color_temp_kelvin') or 6500 for attrs in lights])
+                if low <= high:
+                    white = [int(low), int(high)]
+            result.append({'id': lamp['id'], 'entity': entity, 'name': lamp['name'],
+                           'state': states.get(entity, {}).get('state', 'unavailable'),
+                           'available': all(states.get(e, {}).get('state') in ('on', 'off') for e in scope),
+                           'control': all(can(e, POLICY_CONTROL) for e in scope),
+                           'brightness': brightness, 'white': white, 'color': color,
+                           'scenes': sorted(e for e in scenes if scene_matches(entity, e))})
+        return result
+
+    def snapshot_for_user(self, user, *, manage):
+        return {**self.snapshot(), 'permissions': {'view': True, 'manage': manage},
+                'adhoc': self.adhoc_targets(user)}
+
+    async def adhoc(self, ident, action, user):
+        """Execute exactly one manual instruction, without creating a program or timer."""
+        async with self.lock:
+            if self.stopped:
+                raise ValueError('Light Manager nicht verfügbar.')
+            states = self.states()
+            target = next((t for t in self.adhoc_targets(user, states) if t['id'] == ident), None)
+            if not target or not target['control']:
+                raise PermissionError('Keine HA-Bedienberechtigung für diese Lampe.')
+            if not target['available']:
+                raise ValueError('Lampe nicht verfügbar.')
+            mode = action.get('mode')
+            if mode not in ('on', 'off', 'scene') or set(action) - {'mode', 'brightness', 'kelvin', 'rgb', 'scene'}:
+                raise ValueError('Ungültige Lichtaktion.')
+            if mode == 'off' and set(action) != {'mode'}:
+                raise ValueError('Ungültige Lichtaktion.')
+            if mode == 'scene':
+                if set(action) != {'mode', 'scene'} or action.get('scene') not in target['scenes']:
+                    raise ValueError('Hue-Szene nicht verfügbar oder nicht zulässig.')
+            elif mode == 'on':
+                if 'scene' in action or ('kelvin' in action and 'rgb' in action):
+                    raise ValueError('Ungültige Lichtaktion.')
+                if 'brightness' in action and (not target['brightness'] or type(action['brightness']) is not int or not 1 <= action['brightness'] <= 100):
+                    raise ValueError('Ungültige Helligkeit.')
+                if 'kelvin' in action and (not target['white'] or type(action['kelvin']) is not int or not target['white'][0] <= action['kelvin'] <= target['white'][1]):
+                    raise ValueError('Ungültige Farbtemperatur.')
+                if 'rgb' in action and (not target['color'] or not isinstance(action['rgb'], list) or len(action['rgb']) != 3 or not all(type(v) is int and 0 <= v <= 255 for v in action['rgb'])):
+                    raise ValueError('Ungültige Farbe.')
+            entities = self.engine.leaves(ident, states)
+            commands = self.timer_commands(action, entities)
+            if mode == 'off' and states[target['entity']]['attributes'].get('is_hue_group'):
+                commands = [{'action': {'mode': 'off'}, 'entities': sorted(entities), 'service_entity': target['entity']}]
+            # Preflight all parameters before sending any command.
+            if mode == 'on':
+                for e in entities:
+                    if e.startswith('light.'):
+                        self.service_data(action, states[e])
+            failures = []
+            for cmd in commands:
+                try:
+                    async with asyncio.timeout(15):
+                        await self.execute(cmd, self.states())
+                except Exception as err:
+                    failures.append(f'{", ".join(cmd["entities"])}: {err}')
+                    self.log(failures[-1], error=True, command=cmd)
+                else:
+                    self.log(f'{", ".join(cmd["entities"])} → {mode}', command=cmd)
+            await self.persist()
+            async_dispatcher_send(self.hass, SIGNAL)
+            if failures:
+                raise ValueError('; '.join(failures))
+
     def timer_commands(self, action, entities):
         if action['mode'] == 'scene':
             return [{'action': deepcopy(action), 'entities': sorted(entities)}]
@@ -593,6 +687,7 @@ async def ws_get(hass, connection, msg):
         for item in [*snapshot['config'].get('lamps',[]),*snapshot['config'].get('sensors',[])]:
             if not connection.user.is_admin and not connection.user.permissions.check_entity(item.get('entity',''),POLICY_READ):raise PermissionError('Keine HA-Leseberechtigung für die ausgewählten Geräte.')
         snapshot['permissions'] = {'view':True,'manage':allows(hass,connection.user,DOMAIN,'manage',connection.user.is_admin)}
+        snapshot['adhoc'] = m.adhoc_targets(connection.user)
         if msg.get('include_alarms', False):
             snapshot['alarm_schedule'] = await async_alarm_schedule(
                 hass, connection.user, now=utcnow(), zone=hass.config.time_zone)
@@ -615,7 +710,7 @@ async def ws_save(hass, connection, msg):
             if not connection.user.permissions.check_entity(sensor.get('entity',''), POLICY_READ):
                 raise PermissionError('Keine HA-Leseberechtigung für diesen Sensor.')
         await m.save(msg['config'], msg['revision'])
-        connection.send_result(msg['id'], {**m.snapshot(),'permissions':{'view':True,'manage':True}})
+        connection.send_result(msg['id'], m.snapshot_for_user(connection.user, manage=True))
     except (ValueError, TypeError, KeyError, PermissionError) as err:
         connection.send_error(msg['id'], 'light_manager_error', str(err))
 
@@ -630,6 +725,22 @@ async def ws_timer(hass, connection, msg):
         if msg['operation'] not in ('start', 'stop'):
             raise ValueError('Ungültige Timeraktion.')
         await m.timer(msg['program'], msg['operation'], connection.user)
-        connection.send_result(msg['id'], {**m.snapshot(), 'permissions': {'view': True, 'manage': True}})
+        connection.send_result(msg['id'], m.snapshot_for_user(connection.user, manage=True))
+    except (ValueError, TypeError, KeyError, PermissionError) as err:
+        connection.send_error(msg['id'], 'light_manager_error', str(err))
+
+
+@websocket_api.websocket_command({vol.Required('type'): DOMAIN + '/adhoc',
+                                 vol.Required('target'): str, vol.Required('action'): dict})
+@websocket_api.async_response
+async def ws_adhoc(hass, connection, msg):
+    try:
+        m = hass.data.get(DOMAIN)
+        if not m:
+            raise ValueError('Bitte zuerst die Integration Light Manager hinzufügen.')
+        require(hass, connection.user, DOMAIN, 'manage', connection.user.is_admin)
+        await m.adhoc(msg['target'], msg['action'], connection.user)
+        # No config/profile save and no scheduler reevaluation from this action.
+        connection.send_result(msg['id'], {'adhoc': m.adhoc_targets(connection.user)})
     except (ValueError, TypeError, KeyError, PermissionError) as err:
         connection.send_error(msg['id'], 'light_manager_error', str(err))

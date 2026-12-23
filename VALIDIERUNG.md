@@ -41,3 +41,6 @@ Vor jedem Release den Hilfe-Tab (?) auf Deutsch und Englisch mit dem aktuellen F
 
 
 1.8.1: Native Timer-Aktionen und Entitäten mit simuliertem HA-Adapter geprüft: Start/Stopp, Ablauf, Aktiv/Restlaufzeit, Berechtigungsentzug, interne Automationen, Umbenennen, Kopieren, Löschen und deaktivierte Entitäten. Keine Änderung des UI Kit 1.18.2; bestehende Browser-Regressionsprüfungen bleiben aktiv. Kein Live-Test mit der privaten Home-Assistant-Installation.
+
+
+1.9.0: 169 Python-Tests einschließlich Geräte-/Gruppenauswahl, Rechte, Ein/Aus, Lichtwerte, Hue-Szenen und Fehler ohne Wiederholung, unveränderte Programme und Timer. Browser-Regressionsprüfungen für den stabilen Ad-hoc-Gerätewähler, Lichtwerte, Schaltbefehle und Berechtigungen bei 1100/390/320 px in Hell/Dunkel. Kein Live-Test mit der privaten HA-Installation.

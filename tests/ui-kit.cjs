@@ -39,8 +39,15 @@ const server=http.createServer((req,res)=>{
   card.hass={user:{id:'test'},states:Object.fromEntries(catalog.map(x=>[x.entity,{state:x.state,attributes:{...x.attributes,friendly_name:x.name}}])),callWS:async msg=>{
    host.calls.push(msg);
    if(msg.type==='light_manager/timer'){host.timers??={};if(msg.operation==='start')host.timers[msg.program]={ends_at:new Date(Date.now()+120000).toISOString()};else delete host.timers[msg.program];}
+   const adhoc=()=>host.config.lamps.map(l=>{const x=catalog.find(c=>c.entity===l.entity);const modes=x?.attributes.supported_color_modes||[];return {id:l.id,entity:l.entity,name:l.name,state:x?.state||'unavailable',available:!!x&&x.state!=='unavailable',control:!host.adhocDenied?.includes(l.id),brightness:modes.some(m=>m!=='onoff'&&m!=='unknown'),white:modes.includes('color_temp')?[2000,6500]:null,color:modes.includes('rgb'),scenes:catalog.filter(c=>c.entity.startsWith('scene.'+l.entity.slice(6)+'_')).map(c=>c.entity)};}).filter(d=>!host.adhocHidden?.includes(d.id));
+   if(msg.type==='light_manager/adhoc'){
+     if(host.adhocFail)throw Error('Bridge offline');
+     if(host.permissions?.manage===false)throw Error('Denied');
+     const lamp=host.config.lamps.find(l=>l.id===msg.target),x=catalog.find(c=>c.entity===lamp.entity);
+     x.state=msg.action.mode==='off'?'off':'on';return {adhoc:adhoc()};
+   }
    if(msg.type==='light_manager/save'){if(host.failSave)throw Error('Save denied');await window.validateConfig(msg.config);host.config=structuredClone(msg.config);host.revision++;}
-   return {version,schema:4,timers:host.timers||{},permissions:host.permissions,revision:host.revision,config:structuredClone(host.config),catalog,status:{'light.flur':{kind:'time',mode:'on',program:'Evening'}},rules:[],warnings:[],history:[],alarm_schedule:host.alarmSchedule,daily_history:[{time:'2026-11-10T08:00:00Z',entities:['light.flur'],action:{mode:'off'},error:false}],planned:(host.planned||[]).map(row=>{const action=host.config.programs.find(p=>p.id===row.program)?.actions.find(a=>a.id===row.action),time=action?.reschedules?.[row.date];return {...row,skipped:row.date?(action?.skips||[]).includes(row.date):row.skipped,...(time?{due:row.date+'T'+time+':00+01:00'}:{})};}),areas:[],lamp_areas:{},sun:{sunrise:'2026-11-10T06:30:00Z',sunset:'2026-11-10T16:00:00Z'},today:host.today||'2026-11-10',timezone:'Europe/Berlin'};
+   return {version,schema:4,adhoc:adhoc(),timers:host.timers||{},permissions:host.permissions,revision:host.revision,config:structuredClone(host.config),catalog,status:{'light.flur':{kind:'time',mode:'on',program:'Evening'}},rules:[],warnings:[],history:[],alarm_schedule:host.alarmSchedule,daily_history:[{time:'2026-11-10T08:00:00Z',entities:['light.flur'],action:{mode:'off'},error:false}],planned:(host.planned||[]).map(row=>{const action=host.config.programs.find(p=>p.id===row.program)?.actions.find(a=>a.id===row.action),time=action?.reschedules?.[row.date];return {...row,skipped:row.date?(action?.skips||[]).includes(row.date):row.skipped,...(time?{due:row.date+'T'+time+':00+01:00'}:{})};}),areas:[],lamp_areas:{},sun:{sunrise:'2026-11-10T06:30:00Z',sunset:'2026-11-10T16:00:00Z'},today:host.today||'2026-11-10',timezone:'Europe/Berlin'};
   }};
  },{fixture,version});
  // Tests drive refresh explicitly; background polling must not replace file inputs mid-read.
@@ -445,6 +452,51 @@ const server=http.createServer((req,res)=>{
  await page.evaluate(async()=>{host.permissions={view:true,manage:false};await document.querySelector('light-manager-card').refresh();});
  assert.equal(await page.locator('[data-op="timer-start"]').isDisabled(),true);
  await page.evaluate(async()=>{host.permissions={view:true,manage:true};await document.querySelector('light-manager-card').refresh();});
+ // Ad-hoc controls: one device, no schedule save, stable native picker.
+ await page.evaluate(async()=>{const c=document.querySelector('light-manager-card');if(!host.config.lamps.some(l=>l.id==='plug'))host.config.lamps.push({id:'plug',entity:'switch.plug',name:'Plug',rooms:[],zones:[],fallback:'off',members:[]});host.catalog.push({entity:'scene.flur_lesen',name:'Flur Lesen',state:'unknown',attributes:{}});await c.refresh();});
+ for(const width of [1100,390,320])for(const dark of [false,true]){
+   await page.setViewportSize({width,height:900});
+   await page.evaluate(dark=>{for(const [name,value] of Object.entries({'--ha-card-background':dark?'#202020':'#ffffff','--primary-text-color':dark?'#eeeeee':'#212121','--secondary-text-color':dark?'#bbbbbb':'#727272','--divider-color':dark?'#555555':'#e0e0e0'}))document.documentElement.style.setProperty(name,value);},dark);
+   await nav('adhoc').click();assert.equal(await nav('adhoc').locator('svg').getAttribute('data-icon'),'media-play');
+   const field=page.locator('#lm-adhoc-device'),picker=await field.elementHandle();
+   const before=await page.evaluate(()=>host.calls.filter(c=>c.type==='light_manager/adhoc'||c.type==='light_manager/save').length);
+   await field.focus();await field.selectOption('plug');
+   assert.equal(await picker.evaluate(e=>e.isConnected&&e.getRootNode().activeElement===e),true);
+   assert.equal(await page.locator('#lm-adhoc-brightness').count(),0);
+   assert.equal(await page.locator('#lm-adhoc-color-mode').count(),0);
+   assert.equal(await page.evaluate(()=>host.calls.filter(c=>c.type==='light_manager/adhoc'||c.type==='light_manager/save').length),before);
+   await page.locator('[data-action="lm-adhoc-on"]').click();
+   await page.waitForFunction(()=>host.calls.filter(c=>c.type==='light_manager/adhoc').at(-1)?.target==='plug');
+   assert.deepEqual(await page.evaluate(()=>host.calls.filter(c=>c.type==='light_manager/adhoc').at(-1).action),{mode:'on'});
+   assert.equal(await picker.evaluate(e=>e.isConnected),true);
+   await field.selectOption('l');
+   await page.locator('#lm-adhoc-brightness').evaluate(e=>{e.focus();e.value='47';e.dispatchEvent(new Event('input',{bubbles:true}));e.dispatchEvent(new Event('change',{bubbles:true}));});
+   const slider=await page.locator('#lm-adhoc-brightness').elementHandle();
+   await page.evaluate(()=>document.querySelector('light-manager-card').refresh());
+   assert.equal(await slider.evaluate(e=>e.isConnected&&e.value==='47'&&e.getRootNode().activeElement===e),true);
+   await page.locator('#lm-adhoc-color-mode').selectOption('white');
+   await page.locator('[data-action="lm-adhoc-on"]').click();
+   await page.waitForFunction(()=>host.calls.filter(c=>c.type==='light_manager/adhoc').at(-1)?.action.kelvin===2700);
+   assert.deepEqual(await page.evaluate(()=>host.calls.filter(c=>c.type==='light_manager/adhoc').at(-1).action),{mode:'on',brightness:47,kelvin:2700});
+   await page.locator('#lm-adhoc-color-mode').selectOption('scene.flur_lesen');
+   await page.locator('[data-action="lm-adhoc-on"]').click();await page.waitForFunction(()=>host.calls.filter(c=>c.type==='light_manager/adhoc').at(-1)?.action.mode==='scene');
+   await page.locator('[data-action="lm-adhoc-off"]').click();await page.waitForFunction(()=>host.calls.filter(c=>c.type==='light_manager/adhoc').at(-1)?.action.mode==='off');
+   assert.equal(await picker.evaluate(e=>e.isConnected),true);
+   assert.equal(await page.locator('ha-card').evaluate(e=>e.scrollWidth>e.clientWidth),false);
+   await page.screenshot({path:path.join(root,'test-results/kit-qa-adhoc-'+width+'-'+(dark?'dark':'light')+'.png'),fullPage:true});
+   await nav('programs').click();await nav('adhoc').click();assert.equal(await field.inputValue(),'l');
+ }
+ await page.evaluate(async()=>{host.permissions={view:true,manage:false};await document.querySelector('light-manager-card').refresh();});
+ assert.equal(await page.locator('#lm-adhoc-device').isDisabled(),false);
+ assert.equal(await page.locator('[data-action="lm-adhoc-on"]').isDisabled(),true);
+ await page.evaluate(async()=>{host.permissions={view:true,manage:true};host.adhocDenied=['l'];await document.querySelector('light-manager-card').refresh();});
+ assert.equal(await page.locator('[data-action="lm-adhoc-off"]').isDisabled(),true);
+ await page.evaluate(async()=>{host.adhocDenied=[];host.adhocHidden=['plug'];await document.querySelector('light-manager-card').refresh();});
+ assert.equal(await page.locator('#lm-adhoc-device option[value="plug"]').count(),0);
+ await page.evaluate(()=>{host.adhocFail=true;});
+ await page.locator('[data-action="lm-adhoc-on"]').click();
+ await page.locator('#lm-adhoc-feedback [role="alert"]').waitFor();assert.ok((await page.locator('#lm-adhoc-feedback').innerText()).includes('Bridge offline'));
+ await page.evaluate(()=>{host.adhocFail=false;});
  // Reset the temporary language override from the vacation display checks.
  await page.evaluate(()=>{delete document.querySelector('light-manager-card').language;});
  for(const language of ['de','en']){
@@ -454,7 +506,7 @@ const server=http.createServer((req,res)=>{
    await nav('help').click();
    const help=await page.locator('.howto').innerText();
    assert.ok(help.includes('HA UI Kit 1.18.2'));
-   for(const expected of ['button.press','light_manager.start_timer','light_manager.stop_timer','program_id',language==='de'?'Restlaufzeit':'Remaining time']){
+   for(const expected of ['button.press','light_manager.start_timer','light_manager.stop_timer','program_id',language==='de'?'Restlaufzeit':'Remaining time',language==='de'?'Ad-hoc-Schaltungen':'Ad-hoc lighting']){
      assert.ok(help.includes(expected),'Missing '+language+' timer help: '+expected);
    }
  }

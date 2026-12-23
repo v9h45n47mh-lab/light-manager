@@ -12,3 +12,8 @@ Zum Entziehen eines Rechts alle zugewiesenen Rollen einschließlich übernommene
 ## Native Timer-Entitäten (ab 1.8.1)
 
 Start und Stopp über native Buttons oder Aktionen prüfen bei Benutzeraufrufen die Light-Manager-Verwaltungsrechte und die tatsächlichen HA-Bedienrechte der Zielgeräte (beim Start einschließlich der Szene). HA-Entitätsleserechte regeln die Sichtbarkeit der nativen Status- und Restlaufzeit-Sensoren. Vertrauenswürdige interne HA-Automationen ohne Benutzerkontext dürfen die gespeicherten Timer ausführen, wie die reguläre Zeitplanung. Ein fehlender oder unbekannter Benutzerkontext wird nicht als Administrator ausgegeben.
+
+
+## Ad-hoc-Schaltungen (ab 1.9.0)
+
+Die Geräteauswahl basiert auf den im Light Manager gespeicherten Lampen und den nativen HA-Leserechten einschließlich der Gruppenmitglieder. Für die unmittelbaren Befehle sind die vorhandenen Verwaltungsrechte sowie die HA-Bedienrechte aller betroffenen Geräte und der gewählten Szene erforderlich. Eine Geräteauswahl selbst löst keinen Befehl aus. Bestehende Programmberechtigungen bleiben unverändert.

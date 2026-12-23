@@ -1,5 +1,9 @@
 # Light Manager
 
+## Neu in 1.9.0
+
+Über den neuen Tab **Ad-hoc-Schaltungen** (Startsymbol) eine konfigurierte Lampe, Lichtgruppe oder einen Schalter auswählen, direkt ein- und ausschalten sowie unterstützte Lichtwerte oder passende Hue-Szenen anwenden. Die Geräteauswahl allein löst keinen Befehl aus; es wird kein Programm oder Timer gespeichert. Vorhandene Programme und Timer bleiben unabhängig.
+
 ## Neu in 1.8.1
 
 Jeder Timer stellt automatisch native Home-Assistant-Entitäten für Start, Stopp, Aktiv und Restlaufzeit (Sekunden) bereit. Damit lassen sich Timer auf beliebigen Dashboards und in Automationen verwenden. Einstellungen und Ablauf bleiben zentral im Light Manager.
