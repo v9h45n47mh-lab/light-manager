@@ -44,3 +44,5 @@ Vor jedem Release den Hilfe-Tab (?) auf Deutsch und Englisch mit dem aktuellen F
 
 
 1.9.0: 169 Python-Tests einschließlich Geräte-/Gruppenauswahl, Rechte, Ein/Aus, Lichtwerte, Hue-Szenen und Fehler ohne Wiederholung, unveränderte Programme und Timer. Browser-Regressionsprüfungen für den stabilen Ad-hoc-Gerätewähler, Lichtwerte, Schaltbefehle und Berechtigungen bei 1100/390/320 px in Hell/Dunkel. Kein Live-Test mit der privaten HA-Installation.
+
+1.9.1: 173 Python-Tests einschließlich Timer-Reservierung bei gestoppten und deaktivierten Timern, HA-Bereichen, überlappenden Gruppen, dynamischen Bereichszuordnungen und nicht auflösbaren Gruppen. Browser-Regression prüft ausgeblendete Geräte, Aktualisierung der Auswahl und leere Liste in Desktop/Mobil und Hell/Dunkel. Kein Live-Test mit der privaten HA-Installation.

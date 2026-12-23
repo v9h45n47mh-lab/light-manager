@@ -17,3 +17,5 @@ Start und Stopp über native Buttons oder Aktionen prüfen bei Benutzeraufrufen 
 ## Ad-hoc-Schaltungen (ab 1.9.0)
 
 Die Geräteauswahl basiert auf den im Light Manager gespeicherten Lampen und den nativen HA-Leserechten einschließlich der Gruppenmitglieder. Für die unmittelbaren Befehle sind die vorhandenen Verwaltungsrechte sowie die HA-Bedienrechte aller betroffenen Geräte und der gewählten Szene erforderlich. Eine Geräteauswahl selbst löst keinen Befehl aus. Bestehende Programmberechtigungen bleiben unverändert.
+
+Ab 1.9.1 sperrt die Timer-Zuordnung die Ad-hoc-Bedienung zusätzlich zu den bisherigen Rechten. Die Sperre gilt unabhängig vom Timerzustand, auch für Administratoren, und wird für direkt gewählte Geräte, Bereiche und überlappende Gruppen im Backend geprüft.

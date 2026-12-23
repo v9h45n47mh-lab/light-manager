@@ -33,7 +33,7 @@ from .engine import Engine, validate, restrict_scene_config, scene_matches
 from .alarm_schedule import async_alarm_schedule
 
 DOMAIN = 'light_manager'
-VERSION = '1.9.0'
+VERSION = '1.9.1'
 PLATFORMS = [Platform.SENSOR, Platform.BINARY_SENSOR, Platform.BUTTON]
 SIGNAL = DOMAIN + '_update'
 _LOGGER = logging.getLogger(__name__)
@@ -425,11 +425,34 @@ class Manager:
         data = {'entity_id': e, **({} if domain == 'switch' else self.service_data(a, states[e]))}
         await self.hass.services.async_call(domain, 'turn_off' if a['mode'] == 'off' else 'turn_on', data, blocking=True)
 
+    def adhoc_timer_scope(self, states):
+        """Reserve every saved timer target, plus the fixed targets of running timers."""
+        reserved = set()
+        for slot in self.engine.rt.get('timers', {}).values():
+            reserved.update(slot['entities'])
+            reserved.update(slot.get('permission_entities', []))
+        for program in self.engine.config['programs']:
+            if program['kind'] != 'timer':
+                continue
+            selected = self.engine.target_lamps(program['targets'], states)
+            for lamp in self.engine.config['lamps']:
+                if lamp['id'] not in selected:
+                    continue
+                reserved.add(lamp['entity'])
+                try:
+                    reserved.update(self.engine.leaves(lamp['id'], states))
+                except ValueError:
+                    # An unresolved timer group may overlap any device. Fail closed
+                    # until its membership is known rather than bypass its reservation.
+                    return None
+        return reserved
+
     def adhoc_targets(self, user, states=None):
         """Read-only discovery of configured devices, including their actual members."""
         if states is None:
             states = self.states()
         can = user.permissions.check_entity
+        reserved = self.adhoc_timer_scope(states)
         result = []
         scenes = [e for e, value in states.items()
                   if e.startswith('scene.') and value.get('state') != 'unavailable'
@@ -459,6 +482,7 @@ class Manager:
                            'state': states.get(entity, {}).get('state', 'unavailable'),
                            'available': all(states.get(e, {}).get('state') in ('on', 'off') for e in scope),
                            'control': all(can(e, POLICY_CONTROL) for e in scope),
+                           'timer_locked': reserved is None or bool(scope & reserved),
                            'brightness': brightness, 'white': white, 'color': color,
                            'scenes': sorted(e for e in scenes if scene_matches(entity, e))})
         return result
@@ -476,6 +500,8 @@ class Manager:
             target = next((t for t in self.adhoc_targets(user, states) if t['id'] == ident), None)
             if not target or not target['control']:
                 raise PermissionError('Keine HA-Bedienberechtigung für diese Lampe.')
+            if target['timer_locked']:
+                raise ValueError('Lampe ist durch einen Timer für Ad-hoc-Schaltungen gesperrt.')
             if not target['available']:
                 raise ValueError('Lampe nicht verfügbar.')
             mode = action.get('mode')

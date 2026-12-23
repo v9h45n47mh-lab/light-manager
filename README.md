@@ -1,5 +1,9 @@
 # Light Manager
 
+## Neu in 1.9.1
+
+Geräte, die einem Timer zugeordnet sind, werden aus der Ad-hoc-Auswahl entfernt und können dort nicht mehr geschaltet werden – auch bei gestopptem oder deaktiviertem Timer. Bereiche und überlappende Lichtgruppen werden berücksichtigt. Die Sperre gilt auch im Backend.
+
 ## Neu in 1.9.0
 
 Über den neuen Tab **Ad-hoc-Schaltungen** (Startsymbol) eine konfigurierte Lampe, Lichtgruppe oder einen Schalter auswählen, direkt ein- und ausschalten sowie unterstützte Lichtwerte oder passende Hue-Szenen anwenden. Die Geräteauswahl allein löst keinen Befehl aus; es wird kein Programm oder Timer gespeichert. Vorhandene Programme und Timer bleiben unabhängig.

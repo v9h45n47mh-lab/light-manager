@@ -39,10 +39,11 @@ const server=http.createServer((req,res)=>{
   card.hass={user:{id:'test'},states:Object.fromEntries(catalog.map(x=>[x.entity,{state:x.state,attributes:{...x.attributes,friendly_name:x.name}}])),callWS:async msg=>{
    host.calls.push(msg);
    if(msg.type==='light_manager/timer'){host.timers??={};if(msg.operation==='start')host.timers[msg.program]={ends_at:new Date(Date.now()+120000).toISOString()};else delete host.timers[msg.program];}
-   const adhoc=()=>host.config.lamps.map(l=>{const x=catalog.find(c=>c.entity===l.entity);const modes=x?.attributes.supported_color_modes||[];return {id:l.id,entity:l.entity,name:l.name,state:x?.state||'unavailable',available:!!x&&x.state!=='unavailable',control:!host.adhocDenied?.includes(l.id),brightness:modes.some(m=>m!=='onoff'&&m!=='unknown'),white:modes.includes('color_temp')?[2000,6500]:null,color:modes.includes('rgb'),scenes:catalog.filter(c=>c.entity.startsWith('scene.'+l.entity.slice(6)+'_')).map(c=>c.entity)};}).filter(d=>!host.adhocHidden?.includes(d.id));
+   const adhoc=()=>host.config.lamps.map(l=>{const x=catalog.find(c=>c.entity===l.entity);const modes=x?.attributes.supported_color_modes||[];return {id:l.id,entity:l.entity,name:l.name,state:x?.state||'unavailable',available:!!x&&x.state!=='unavailable',control:!host.adhocDenied?.includes(l.id),timer_locked:host.config.programs.some(p=>p.kind==='timer'&&p.targets.includes(l.id)),brightness:modes.some(m=>m!=='onoff'&&m!=='unknown'),white:modes.includes('color_temp')?[2000,6500]:null,color:modes.includes('rgb'),scenes:catalog.filter(c=>c.entity.startsWith('scene.'+l.entity.slice(6)+'_')).map(c=>c.entity)};}).filter(d=>!host.adhocHidden?.includes(d.id));
    if(msg.type==='light_manager/adhoc'){
      if(host.adhocFail)throw Error('Bridge offline');
      if(host.permissions?.manage===false)throw Error('Denied');
+     if(adhoc().find(d=>d.id===msg.target)?.timer_locked)throw Error('Lampe ist durch einen Timer für Ad-hoc-Schaltungen gesperrt.');
      const lamp=host.config.lamps.find(l=>l.id===msg.target),x=catalog.find(c=>c.entity===lamp.entity);
      x.state=msg.action.mode==='off'?'off':'on';return {adhoc:adhoc()};
    }
@@ -457,7 +458,15 @@ const server=http.createServer((req,res)=>{
  for(const width of [1100,390,320])for(const dark of [false,true]){
    await page.setViewportSize({width,height:900});
    await page.evaluate(dark=>{for(const [name,value] of Object.entries({'--ha-card-background':dark?'#202020':'#ffffff','--primary-text-color':dark?'#eeeeee':'#212121','--secondary-text-color':dark?'#bbbbbb':'#727272','--divider-color':dark?'#555555':'#e0e0e0'}))document.documentElement.style.setProperty(name,value);},dark);
+   await page.evaluate(async()=>{const c=document.querySelector('light-manager-card');host.savedTimer??=structuredClone(host.config.programs.find(p=>p.kind==='timer'));if(!host.config.programs.some(p=>p.kind==='timer'))host.config.programs.push(structuredClone(host.savedTimer));await c.refresh();});
    await nav('adhoc').click();assert.equal(await nav('adhoc').locator('svg').getAttribute('data-icon'),'media-play');
+   // A saved timer reserves its light even while stopped or disabled.
+   assert.equal(await page.locator('#lm-adhoc-device option[value="l"]').count(),0);
+   assert.equal(await page.locator('#lm-adhoc-device option[value="plug"]').count(),1);
+   await page.evaluate(async()=>{host.config.programs.find(p=>p.kind==='timer').enabled=false;await document.querySelector('light-manager-card').refresh();});
+   assert.equal(await page.locator('#lm-adhoc-device option[value="l"]').count(),0);
+   await page.evaluate(async()=>{host.config.programs=host.config.programs.filter(p=>p.kind!=='timer');await document.querySelector('light-manager-card').refresh();});
+   assert.equal(await page.locator('#lm-adhoc-device option[value="l"]').count(),1);
    const field=page.locator('#lm-adhoc-device'),picker=await field.elementHandle();
    const before=await page.evaluate(()=>host.calls.filter(c=>c.type==='light_manager/adhoc'||c.type==='light_manager/save').length);
    await field.focus();await field.selectOption('plug');
@@ -485,6 +494,16 @@ const server=http.createServer((req,res)=>{
    assert.equal(await page.locator('ha-card').evaluate(e=>e.scrollWidth>e.clientWidth),false);
    await page.screenshot({path:path.join(root,'test-results/kit-qa-adhoc-'+width+'-'+(dark?'dark':'light')+'.png'),fullPage:true});
    await nav('programs').click();await nav('adhoc').click();assert.equal(await field.inputValue(),'l');
+   // The current selection also becomes invalid immediately after a refreshed reservation.
+   await page.evaluate(async()=>{host.config.programs.push(structuredClone(host.savedTimer));await document.querySelector('light-manager-card').refresh();});
+   assert.equal(await field.inputValue(),'plug');
+   assert.equal(await page.locator('#lm-adhoc-device option[value="l"]').count(),0);
+   await page.evaluate(async()=>{host.config.programs.find(p=>p.kind==='timer').targets=['l','plug'];await document.querySelector('light-manager-card').refresh();});
+   assert.equal(await field.count(),0);
+   assert.equal(await page.locator('[data-action="lm-adhoc-on"]').count(),0);
+   assert.match(await page.locator('#lm-adhoc').innerText(),/Keine Lampen für Ad-hoc-Schaltungen verfügbar|No lights available for ad-hoc control/);
+   await page.evaluate(async()=>{host.config.programs=host.config.programs.filter(p=>p.kind!=='timer');await document.querySelector('light-manager-card').refresh();});
+   await field.selectOption('l');
  }
  await page.evaluate(async()=>{host.permissions={view:true,manage:false};await document.querySelector('light-manager-card').refresh();});
  assert.equal(await page.locator('#lm-adhoc-device').isDisabled(),false);
@@ -506,7 +525,7 @@ const server=http.createServer((req,res)=>{
    await nav('help').click();
    const help=await page.locator('.howto').innerText();
    assert.ok(help.includes('HA UI Kit 1.18.2'));
-   for(const expected of ['button.press','light_manager.start_timer','light_manager.stop_timer','program_id',language==='de'?'Restlaufzeit':'Remaining time',language==='de'?'Ad-hoc-Schaltungen':'Ad-hoc lighting']){
+   for(const expected of ['button.press','light_manager.start_timer','light_manager.stop_timer','program_id',language==='de'?'Restlaufzeit':'Remaining time',language==='de'?'Ad-hoc-Schaltungen':'Ad-hoc lighting',language==='de'?'gestopptem oder deaktiviertem Timer':'timer is stopped or disabled']){
      assert.ok(help.includes(expected),'Missing '+language+' timer help: '+expected);
    }
  }

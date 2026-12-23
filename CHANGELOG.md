@@ -1,3 +1,8 @@
+## 1.9.1
+
+- Exclude devices assigned to any saved timer from Ad-hoc lighting, even when the timer is stopped or disabled. Resolve area and group membership, including overlapping groups and the fixed scope of running timers.
+- Enforce the reservation on the server for every immediate command, even from a stale dashboard. Existing timer, scheduled and sensor actions and permissions remain unchanged. Update the German and English help; retain HA UI Kit 1.18.2.
+
 ## 1.9.0
 
 - Add an Ad-hoc lighting tab using the shared UI Kit play icon and single native device picker. Select an existing configured light, group or switch; turn it on or off immediately. Apply supported brightness, white temperature, color or matching Hue scenes without saving a program or timer.

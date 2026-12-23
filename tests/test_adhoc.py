@@ -95,3 +95,71 @@ class AdhocTests(IsolatedAsyncioTestCase):
         self.assertEqual(self.hass.services.async_call.await_count,1)
         self.assertTrue(self.m.daily_history[-1]['error'])
         self.assertIn('Bridge offline',self.connection.send_error.call_args.args[-1])
+
+    def assign_timer(self, targets, **extra):
+        config=deepcopy(self.m.engine.config)
+        config['programs']=[p for p in config['programs'] if p['kind']!='timer']
+        config['programs'].append(program('reserved','timer',[action('start',brightness=None)],targets=targets,duration_minutes=10,**extra))
+        self.m.engine.replace(config)
+
+    def locked_targets(self):
+        return {target['id'] for target in self.m.adhoc_targets(self.user) if target['timer_locked']}
+
+    async def test_saved_timer_blocks_all_adhoc_actions_even_if_disabled(self):
+        self.setup_targets()
+        self.assign_timer(['l'],enabled=False)
+        self.assertEqual(self.locked_targets(),{'l','group'})
+        for target in ('l','group'):
+            for cmd in ({'mode':'on'},{'mode':'off'},{'mode':'scene','scene':'scene.flur_abend'}):
+                self.assertFalse(await self.call(target,cmd))
+                self.assertIn('durch einen Timer',self.connection.send_error.call_args.args[-1])
+        self.hass.services.async_call.assert_not_called()
+        self.m.store.async_save.assert_not_called()
+        self.assertTrue(await self.call('plug',{'mode':'on'}))
+        config=deepcopy(self.m.engine.config)
+        config['programs']=[p for p in config['programs'] if p['kind']!='timer']
+        self.m.engine.replace(config)
+        self.assertEqual(self.locked_targets(),set())
+        self.assertTrue(await self.call('l',{'mode':'off'}))
+
+    async def test_timer_group_reserves_individual_members_and_overlap(self):
+        self.setup_targets()
+        self.assign_timer(['group'])
+        self.assertEqual(self.locked_targets(),{'group','l'})
+        self.assertFalse(await self.call('l',{'mode':'on'}))
+        self.hass.services.async_call.assert_not_called()
+        await self.m.timer('reserved','start',self.user)
+        self.assertEqual(self.locked_targets(),{'group','l'})
+        await self.m.timer('reserved','stop',self.user)
+        self.assertEqual(self.locked_targets(),{'group','l'})
+
+    async def test_timer_area_and_running_scope_follow_membership(self):
+        self.setup_targets()
+        states=self.m.states()
+        states['switch.plug']['area']='test'
+        self.m.states=lambda:states
+        self.assign_timer(['area:test'])
+        self.assertEqual(self.locked_targets(),{'plug'})
+        self.assertFalse(await self.call('plug',{'mode':'on'}))
+        self.hass.services.async_call.assert_not_called()
+        await self.m.timer('reserved','start',self.user)
+        states['switch.plug']['area']='new'
+        states['light.flur']['area']='test'
+        self.assertEqual(self.locked_targets(),{'plug','l','group'})
+        await self.m.timer('reserved','stop',self.user)
+        self.assertEqual(self.locked_targets(),{'l','group'})
+        self.assertTrue(await self.call('plug',{'mode':'on'}))
+
+    async def test_unresolved_timer_group_fails_closed(self):
+        self.setup_targets()
+        config=deepcopy(self.m.engine.config)
+        next(l for l in config['lamps'] if l['id']=='group')['is_group']=True
+        self.m.engine.replace(config)
+        self.assign_timer(['group'])
+        self.s['light.group']['attributes'].pop('entity_id')
+        self.assertEqual(self.locked_targets(),{'l','plug'})
+        self.assertFalse(await self.call('plug',{'mode':'off'}))
+        self.hass.services.async_call.assert_not_called()
+        self.s['light.group']['attributes']['entity_id']=['light.flur','light.child']
+        self.assertEqual(self.locked_targets(),{'l','group'})
+        self.assertTrue(await self.call('plug',{'mode':'off'}))
